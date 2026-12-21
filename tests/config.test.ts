@@ -21,6 +21,9 @@ const MANAGED_KEYS = [
   "STELLAR_EXPLORER_BASE",
   "USDC_ISSUER",
   "KENDALI_FACTORY_CONTRACT_ID",
+  "OPENROUTER_API_KEY",
+  "OPENROUTER_BASE_URL",
+  "OPENROUTER_MODEL",
   "OPENAI_API_KEY",
   "OPENAI_MODEL",
   "AI_RATE_LIMIT_PER_HOUR",
@@ -92,26 +95,98 @@ describe("getConfig", () => {
     expect(config.stellar.assets[1].contractId).toBe(
       "CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC",
     );
-    expect(config.openai.apiKey).toBeNull();
-    expect(config.openai.model).toBe("gpt-4o-mini");
+    expect(config.openrouter).toEqual({
+      apiKey: null,
+      baseUrl: "https://openrouter.ai/api/v1",
+      model: "openrouter/free",
+    });
     expect(config.limits).toEqual({ aiPerHour: 20, agentPerMinute: 30 });
   });
 
-  it("exposes a public config that hides secrets", () => {
-    setEnv(baseEnv({ OPENAI_API_KEY: "sk-test-key", OPENAI_MODEL: "gpt-5-mini" }));
-    const publicConfig = getPublicConfig();
-    expect(publicConfig.aiConfigured).toBe(true);
-    expect(publicConfig.aiModel).toBe("gpt-5-mini");
-    expect(JSON.stringify(publicConfig)).not.toContain(SESSION_SECRET);
-    expect(JSON.stringify(publicConfig)).not.toContain("sk-test-key");
+  it("does not require or read legacy OpenAI settings", () => {
+    setEnv(baseEnv({ OPENAI_API_KEY: "sk-legacy", OPENAI_MODEL: "gpt-4o-mini" }));
+    const config = getConfig();
+    expect(config.openrouter.apiKey).toBeNull();
+    expect(config.openrouter.model).toBe("openrouter/free");
+    expect(getPublicConfig().aiConfigured).toBe(false);
   });
 
-  it("treats an empty OPENAI_API_KEY as not configured", () => {
-    setEnv(baseEnv({ OPENAI_API_KEY: "   " }));
+  it("accepts a valid OpenRouter configuration and normalizes the base URL", () => {
+    setEnv(
+      baseEnv({
+        OPENROUTER_API_KEY: "  sk-or-v1-test-key  ",
+        OPENROUTER_BASE_URL: "https://openrouter.ai/api/v1/",
+        OPENROUTER_MODEL: "nvidia/nemotron-3.5-super-vl:free",
+      }),
+    );
     const config = getConfig();
-    expect(config.openai.apiKey).toBeNull();
+    expect(config.openrouter).toEqual({
+      apiKey: "sk-or-v1-test-key",
+      baseUrl: "https://openrouter.ai/api/v1",
+      model: "nvidia/nemotron-3.5-super-vl:free",
+    });
+  });
+
+  it("exposes a public config that hides secrets", () => {
+    setEnv(
+      baseEnv({
+        OPENROUTER_API_KEY: "sk-or-v1-test-key",
+        OPENROUTER_MODEL: "z-ai/glm-5.3:free",
+      }),
+    );
+    const publicConfig = getPublicConfig();
+    expect(publicConfig.aiConfigured).toBe(true);
+    expect(publicConfig.aiModel).toBe("z-ai/glm-5.3:free");
+    const serialized = JSON.stringify(publicConfig);
+    expect(serialized).not.toContain(SESSION_SECRET);
+    expect(serialized).not.toContain("sk-or-v1-test-key");
+    expect(serialized).not.toContain("openrouter.ai/api");
+  });
+
+  it("treats an empty OPENROUTER_API_KEY as not configured", () => {
+    setEnv(baseEnv({ OPENROUTER_API_KEY: "   " }));
+    const config = getConfig();
+    expect(config.openrouter.apiKey).toBeNull();
     expect(getPublicConfig().aiConfigured).toBe(false);
     expect(getPublicConfig().aiModel).toBeNull();
+  });
+
+  it("rejects invalid OpenRouter configuration", () => {
+    setEnv(baseEnv({ OPENROUTER_BASE_URL: "not-a-url" }));
+    expect(captureConfigError().issues.join("\n")).toContain("OPENROUTER_BASE_URL");
+
+    setEnv(baseEnv({ OPENROUTER_BASE_URL: "http://openrouter.ai/api/v1" }));
+    expect(captureConfigError().issues.join("\n")).toContain("OPENROUTER_BASE_URL");
+
+    setEnv(baseEnv({ OPENROUTER_BASE_URL: "https://user:pass@openrouter.ai/api/v1" }));
+    expect(captureConfigError().issues.join("\n")).toContain("OPENROUTER_BASE_URL");
+
+    setEnv(baseEnv({ OPENROUTER_BASE_URL: "https://openrouter.ai/api/v1?debug=1" }));
+    expect(captureConfigError().issues.join("\n")).toContain("OPENROUTER_BASE_URL");
+
+    setEnv(baseEnv({ OPENROUTER_API_KEY: "sk-or-v1-key with spaces" }));
+    expect(captureConfigError().issues.join("\n")).toContain("OPENROUTER_API_KEY");
+  });
+
+  it("only allows the free router or free model variants", () => {
+    for (const model of [
+      "openai/gpt-4o",
+      "openai/gpt-4o-mini",
+      "anthropic/claude-sonnet-4.5",
+      "openrouter/auto",
+      "openrouter/free extra",
+      "nvidia/nemotron-3.5-super-vl",
+      "nvidia/nemotron-3.5-super-vl:free:paid",
+    ]) {
+      setEnv(baseEnv({ OPENROUTER_MODEL: model }));
+      const joined = captureConfigError().issues.join("\n");
+      expect(joined, `expected model "${model}" to be rejected`).toContain("OPENROUTER_MODEL");
+    }
+
+    for (const model of ["openrouter/free", "nvidia/nemotron-3.5-super-vl:free", "~z-ai/glm-latest:free"]) {
+      setEnv(baseEnv({ OPENROUTER_MODEL: model }));
+      expect(getConfig().openrouter.model).toBe(model);
+    }
   });
 
   it("reports all missing required settings at once", () => {

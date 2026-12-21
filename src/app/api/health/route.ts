@@ -39,7 +39,7 @@ export async function GET() {
         database: { ok: databaseOk, error: databaseError },
         rpc: { ok: rpcOk, error: rpcError, latestLedger },
         factoryContractId: config.stellar.factoryContractId,
-        aiConfigured: Boolean(config.openai.apiKey),
+        aiConfigured: Boolean(config.openrouter.apiKey),
       },
       { status: healthy ? 200 : 503, headers: { "Cache-Control": "no-store" } },
     );

@@ -362,8 +362,10 @@ export interface InvoiceExtractionDTO {
   tax: string | null;
   total: string | null;
   payment_terms: string | null;
+  payment_description: string | null;
   recipient_address: string | null;
   confidence: number;
+  uncertain_fields: string[];
   notes: string | null;
 }
 

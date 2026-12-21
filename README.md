@@ -8,7 +8,7 @@ Kendali lets a treasury owner define spending rules that are enforced on-chain b
 
 - **Treasury** — deploy a per-owner Soroban treasury through the factory, deposit, withdraw, pause/resume, and view live on-chain balance.
 - **Spending Policies** — per-transaction limit, daily limit, owner-approval threshold, active hours, and recipient allowlist stored in the treasury contract with version history. Every policy change is signed by the owner's wallet and applied on-chain.
-- **AI Payment Assistant** — upload an invoice (PNG, JPEG, WebP, or PDF up to 10 MB) for structured extraction via the OpenAI Responses API, review the draft, and create a payment proposal. AI proposals always require owner approval and are never trusted as instructions.
+- **AI Payment Assistant** — upload an invoice (PNG, JPEG, WebP, or PDF up to 10 MB) or paste its text for structured extraction through OpenRouter's free models (`openrouter/free` by default), review every field, and create a payment proposal. AI proposals always require owner approval and are never trusted as instructions.
 - **Payment Executions** — owner, AI, and agent proposals with approve/reject, idempotent execution, agent mandate checks, explicit policy-violation errors, and receipts created on confirmation.
 - **Revenue Allocation** — percentage rules stored on-chain, largest-remainder integer split, preview, and owner-triggered execution.
 - **Receipts** — on-chain verification via Soroban RPC (Horizon fallback), shareable public links at `/r/<token>` that can be revoked, and Stellar Explorer links.
@@ -66,7 +66,7 @@ Prerequisites: Node.js ≥ 20.9, npm. Rust with the `wasm32v1-none` target is on
 
    `chain:setup` generates a deployer key, funds it via Friendbot, uploads both WASMs, deploys the factory, and writes `KENDALI_FACTORY_CONTRACT_ID`, wasm hashes, `SESSION_SECRET`, and `STELLAR_DEPLOYER_SECRET` to `.env.local`.
 
-5. Optional — enable the AI assistant by setting `OPENAI_API_KEY` in `.env.local`. Without it the assistant returns `503 AI_NOT_CONFIGURED`; nothing is fabricated.
+5. Optional — enable the AI assistant by creating an API key at https://openrouter.ai/settings/keys and setting `OPENROUTER_API_KEY` in `.env.local`. Without it the assistant returns `503 AI_NOT_CONFIGURED`; nothing is fabricated. `OPENAI_API_KEY` and `GEMINI_API_KEY` are not used.
 
 6. Run:
 
@@ -92,10 +92,23 @@ Prerequisites: Node.js ≥ 20.9, npm. Rust with the `wasm32v1-none` target is on
 | `STELLAR_NETWORK_PASSPHRASE` | custom | network default | |
 | `STELLAR_EXPLORER_BASE` | custom | network default | |
 | `USDC_ISSUER` | custom | network default | Testnet/mainnet issuer defaults built in |
-| `OPENAI_API_KEY` | no | — | Enables AI invoice extraction |
-| `OPENAI_MODEL` | no | `gpt-4o-mini` | |
+| `OPENROUTER_API_KEY` | no | — | Enables AI invoice extraction. Server-side only; never expose to the browser |
+| `OPENROUTER_BASE_URL` | no | `https://openrouter.ai/api/v1` | Must be an `https://` URL without credentials, query, or hash |
+| `OPENROUTER_MODEL` | no | `openrouter/free` | Must be `openrouter/free` or a free model ID ending in `:free`; paid models are rejected at startup |
 | `AI_RATE_LIMIT_PER_HOUR` | no | `20` | Per user, in-memory |
 | `AGENT_RATE_LIMIT_PER_MINUTE` | no | `30` | Per agent, in-memory |
+
+## AI Payment Assistant (OpenRouter)
+
+The assistant calls OpenRouter's stateless Responses API (`POST {OPENROUTER_BASE_URL}/responses`) through a small provider boundary (`src/server/ai`), separate from invoice extraction and validation (`src/server/services/ai-service.ts`). Requests use `text.format` with `json_schema`, `provider.require_parameters: true` (so endpoints that would drop structured outputs or image input are never selected), and `input_file` PDFs with the free `cloudflare-ai` parser plugin (never the paid default `mistral-ocr`). The response's `model` field is returned to the UI so the actual model used is visible.
+
+- **Free models only.** `openrouter/free` is the default and filters for models that support image understanding and structured outputs. Every request is validated with Zod; extra fields (for example `approved` or `override_policy`) are rejected, and any invalid or guessed Stellar address is discarded and flagged as uncertain.
+- **Pinning a verified free model.** If `openrouter/free` cannot serve a request, Kendali returns an explicit `AI_MODEL_UNSUPPORTED` / `AI_MODEL_UNAVAILABLE` error (no silent paid fallback). Set `OPENROUTER_MODEL` to a free model verified against `GET /api/v1/models`:
+  - `nvidia/nemotron-3.5-super-vl:free` — text + image + video input, `structured_outputs`, 1,000,000-token context (use for image/PDF-heavy invoices).
+  - `z-ai/glm-5.3:free` — text input, `structured_outputs`, 1,048,576-token context.
+  - `prime-intellect/intellect-4:free`, `liquid/lfm-3-1.7b:free` — text input, `structured_outputs`.
+- **Free-tier limits.** `:free` models are limited to about 20 requests/minute and 50 requests/day (1,000/day after purchasing 10 credits). Rate limits return `429 AI_RATE_LIMITED` with `Retry-After` when provided; 401/402/403, overload, timeout, unsupported input, empty or invalid output, and network failures each return a distinct explicit error while technical details stay in server logs without keys or invoice contents.
+- **Trust boundary.** The AI only extracts fields. It never signs, submits, or authorizes a payment and cannot change policies. A proposal created from extraction still goes through the existing server-side policy evaluation and always starts as `PENDING_APPROVAL`.
 
 ## Contracts
 
@@ -161,7 +174,7 @@ npm run build
 
 - One asset per treasury (chosen at creation) and one treasury per owner.
 - Allocations and policy changes are owner-triggered only; agents cannot allocate or modify policies.
-- AI proposals always require owner approval. The AI provider call requires `OPENAI_API_KEY`; the key is not included in this repository.
+- AI proposals always require owner approval. The AI provider call requires `OPENROUTER_API_KEY` (free models only); no key is included in this repository. Free model availability and rate limits vary; scanned image-only PDFs depend on the free `cloudflare-ai` parser quality.
 - x402 and MPP are not integrated.
 - Rate limiting is in-memory per server process, and SQLite targets a single-instance deployment.
 - `chain:setup` targets testnet (Friendbot funding); mainnet requires a pre-funded deployer, an explicit `STELLAR_RPC_URL`, and your own factory deployment.

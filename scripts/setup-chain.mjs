@@ -199,8 +199,9 @@ async function main() {
     STELLAR_EXPLORER_BASE: env.STELLAR_EXPLORER_BASE ?? "https://stellar.expert/explorer/testnet",
     USDC_ISSUER,
     STELLAR_DEPLOYER_SECRET: deployerSecret,
-    OPENAI_API_KEY: env.OPENAI_API_KEY ?? "",
-    OPENAI_MODEL: env.OPENAI_MODEL ?? "gpt-4o-mini",
+    OPENROUTER_API_KEY: env.OPENROUTER_API_KEY ?? "",
+    OPENROUTER_BASE_URL: env.OPENROUTER_BASE_URL ?? "https://openrouter.ai/api/v1",
+    OPENROUTER_MODEL: env.OPENROUTER_MODEL ?? "openrouter/free",
   });
 
   await ensureFunded(deployer);

@@ -27,19 +27,50 @@ export interface StellarConfig {
   assets: AssetConfig[];
 }
 
+export interface OpenRouterConfig {
+  apiKey: string | null;
+  baseUrl: string;
+  model: string;
+}
+
 export interface AppConfig {
   appUrl: string;
   databaseUrl: string;
   sessionSecret: string;
   stellar: StellarConfig;
-  openai: {
-    apiKey: string | null;
-    model: string;
-  };
+  openrouter: OpenRouterConfig;
   limits: {
     aiPerHour: number;
     agentPerMinute: number;
   };
+}
+
+export const OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api/v1";
+export const OPENROUTER_DEFAULT_MODEL = "openrouter/free";
+
+const OPENROUTER_FREE_MODEL_PATTERN = /^[A-Za-z0-9~][A-Za-z0-9._~/-]*:free$/;
+
+/**
+ * Kendali only spends money inside owner-approved policies. The AI provider is
+ * restricted to OpenRouter's free router (`openrouter/free`) or explicit free
+ * model variants (`...:free`) so a misconfigured model can never silently bill
+ * a paid model.
+ */
+export function isAllowedOpenRouterModel(model: string): boolean {
+  return model === OPENROUTER_DEFAULT_MODEL || (model.length <= 200 && OPENROUTER_FREE_MODEL_PATTERN.test(model));
+}
+
+function normalizeOpenRouterBaseUrl(value: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:") return null;
+  if (url.username || url.password) return null;
+  if (url.search || url.hash) return null;
+  return url.toString().replace(/\/+$/, "");
 }
 
 const NETWORK_DEFAULTS: Record<
@@ -100,8 +131,21 @@ const envSchema = z.object({
       (value) => StrKey.isValidContract(value),
       "KENDALI_FACTORY_CONTRACT_ID must be a valid Soroban contract address (C...).",
     ),
-  OPENAI_API_KEY: z.string().trim().optional(),
-  OPENAI_MODEL: z.string().trim().min(1).default("gpt-4o-mini"),
+  OPENROUTER_API_KEY: z
+    .string()
+    .trim()
+    .regex(/^\S+$/, "OPENROUTER_API_KEY must not contain whitespace.")
+    .optional(),
+  OPENROUTER_BASE_URL: z
+    .string()
+    .trim()
+    .url("OPENROUTER_BASE_URL must be a valid URL.")
+    .default(OPENROUTER_DEFAULT_BASE_URL),
+  OPENROUTER_MODEL: z
+    .string()
+    .trim()
+    .min(1, "OPENROUTER_MODEL must not be empty.")
+    .default(OPENROUTER_DEFAULT_MODEL),
   AI_RATE_LIMIT_PER_HOUR: z.coerce.number().int().positive().max(10_000).default(20),
   AGENT_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().max(10_000).default(30),
 });
@@ -153,6 +197,16 @@ function buildConfig(env: NodeJS.ProcessEnv): AppConfig {
     issues.push("USDC_ISSUER must be a valid Stellar account address (G...).");
   }
 
+  const openRouterBaseUrl = normalizeOpenRouterBaseUrl(data.OPENROUTER_BASE_URL);
+  if (!openRouterBaseUrl) {
+    issues.push("OPENROUTER_BASE_URL must be an https:// URL without credentials, query, or hash.");
+  }
+  if (!isAllowedOpenRouterModel(data.OPENROUTER_MODEL)) {
+    issues.push(
+      "OPENROUTER_MODEL must be `openrouter/free` or a free model ID ending in `:free`. Paid models are not allowed.",
+    );
+  }
+
   if (issues.length > 0) {
     throw new ConfigError(issues);
   }
@@ -183,9 +237,10 @@ function buildConfig(env: NodeJS.ProcessEnv): AppConfig {
       factoryContractId: factoryContractId as string,
       assets,
     },
-    openai: {
-      apiKey: data.OPENAI_API_KEY ?? null,
-      model: data.OPENAI_MODEL,
+    openrouter: {
+      apiKey: data.OPENROUTER_API_KEY ?? null,
+      baseUrl: openRouterBaseUrl as string,
+      model: data.OPENROUTER_MODEL,
     },
     limits: {
       aiPerHour: data.AI_RATE_LIMIT_PER_HOUR,
@@ -253,7 +308,7 @@ export function getPublicConfig(): {
     explorerBase: config.stellar.explorerBase,
     factoryContractId: config.stellar.factoryContractId,
     assets: config.stellar.assets,
-    aiConfigured: Boolean(config.openai.apiKey),
-    aiModel: config.openai.apiKey ? config.openai.model : null,
+    aiConfigured: Boolean(config.openrouter.apiKey),
+    aiModel: config.openrouter.apiKey ? config.openrouter.model : null,
   };
 }

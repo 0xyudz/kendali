@@ -84,13 +84,14 @@ export function AssistantClient({ config, treasuryAssetCode }: AssistantClientPr
   function applyExtraction(extraction: InvoiceExtractionDTO) {
     const vendor = extraction.vendor_name?.trim() || null;
     const invoiceNumber = extraction.invoice_number?.trim() || null;
-    const suggestedDescription = [vendor ?? "Invoice", invoiceNumber ? `#${invoiceNumber}` : null]
+    const extractedDescription = extraction.payment_description?.trim() || null;
+    const fallbackDescription = [vendor ?? "Invoice", invoiceNumber ? `#${invoiceNumber}` : null]
       .filter(Boolean)
-      .join(" ")
-      .slice(0, 140);
+      .join(" ");
+    const suggestedDescription = (extractedDescription ?? (fallbackDescription || "Invoice payment")).slice(0, 140);
 
     setRecipient(extraction.recipient_address?.trim() ?? "");
-    setDescription(suggestedDescription || "Invoice payment");
+    setDescription(suggestedDescription);
     setInvoiceReference(invoiceNumber ?? "");
 
     const total = extraction.total?.trim() ?? "";
@@ -224,8 +225,9 @@ export function AssistantClient({ config, treasuryAssetCode }: AssistantClientPr
       {!aiReady ? (
         <Alert tone="warning" title="AI invoice extraction is not configured">
           <p>
-            Set <code className="font-mono text-xs">OPENAI_API_KEY</code> (and optionally{" "}
-            <code className="font-mono text-xs">OPENAI_MODEL</code>) in the server environment and restart Kendali.
+            Set <code className="font-mono text-xs">OPENROUTER_API_KEY</code> (and optionally{" "}
+            <code className="font-mono text-xs">OPENROUTER_MODEL</code>, default{" "}
+            <code className="font-mono text-xs">openrouter/free</code>) in the server environment and restart Kendali.
             Until then extraction fails explicitly with <code className="font-mono text-xs">AI_NOT_CONFIGURED</code>{" "}
             — nothing is simulated.
           </p>
@@ -330,7 +332,7 @@ export function AssistantClient({ config, treasuryAssetCode }: AssistantClientPr
           <Alert tone="error" title="Extraction failed" className="mt-5">
             <p>{extractError}</p>
             {extractErrorCode === "AI_NOT_CONFIGURED" ? (
-              <p className="mt-1">Configure a real OPENAI_API_KEY on the server and restart the app.</p>
+              <p className="mt-1">Configure a real OPENROUTER_API_KEY on the server and restart the app.</p>
             ) : null}
           </Alert>
         ) : null}
@@ -338,7 +340,7 @@ export function AssistantClient({ config, treasuryAssetCode }: AssistantClientPr
         <div className="mt-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-sm leading-5 text-body">
             {aiReady
-              ? `Extraction uses ${config.aiModel ?? "the configured model"} and returns validated structured data. Nothing is submitted on-chain.`
+              ? `Extraction uses ${config.aiModel ?? "the configured free model"} via OpenRouter and returns validated structured data. The model actually used is shown with the result. Nothing is submitted on-chain.`
               : "Extraction is disabled until the AI provider is configured."}
           </p>
           <Button
@@ -368,9 +370,18 @@ export function AssistantClient({ config, treasuryAssetCode }: AssistantClientPr
               </div>
             }
           />
+          {extraction.uncertain_fields.length > 0 ? (
+            <Alert tone="warning" title="Some fields are uncertain" className="mt-6">
+              <p>
+                The model flagged these fields as missing, partial, or ambiguous:{" "}
+                <span className="font-mono text-xs">{extraction.uncertain_fields.join(", ")}</span>. Verify them against
+                the original invoice before creating a proposal.
+              </p>
+            </Alert>
+          ) : null}
           <dl className="mt-6 grid gap-x-6 gap-y-4 text-sm sm:grid-cols-2 lg:grid-cols-3">
             {[
-              ["Vendor", extraction.vendor_name],
+              ["Recipient / vendor", extraction.vendor_name],
               ["Invoice number", extraction.invoice_number],
               ["Invoice date", extraction.invoice_date],
               ["Due date", extraction.due_date],
@@ -379,11 +390,14 @@ export function AssistantClient({ config, treasuryAssetCode }: AssistantClientPr
               ["Tax", extraction.tax],
               ["Total", extraction.total],
               ["Payment terms", extraction.payment_terms],
+              ["Payment description", extraction.payment_description],
               ["Recipient address on invoice", extraction.recipient_address],
             ].map(([label, value]) => (
               <div key={label} className="min-w-0">
                 <dt className="text-xs font-semibold uppercase tracking-[0.1em] text-body">{label}</dt>
-                <dd className="mt-1 break-words font-medium text-ink">{value ?? "—"}</dd>
+                <dd className={`mt-1 break-words font-medium ${value === null ? "text-body" : "text-ink"}`}>
+                  {value ?? "Not found on invoice"}
+                </dd>
               </div>
             ))}
             {extraction.notes ? (

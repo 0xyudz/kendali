@@ -26,10 +26,10 @@ export async function POST(request: NextRequest) {
     requireSameOrigin(request);
     const session = await requireSession();
     const config = getConfig();
-    if (!config.openai.apiKey) {
+    if (!config.openrouter.apiKey) {
       throw serviceUnavailable(
         "AI_NOT_CONFIGURED",
-        "The AI assistant is not configured. Set OPENAI_API_KEY on the server to enable invoice extraction.",
+        "The AI assistant is not configured. Set OPENROUTER_API_KEY on the server to enable invoice extraction.",
       );
     }
 
