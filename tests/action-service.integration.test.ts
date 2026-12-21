@@ -299,6 +299,47 @@ describe("confirmed PAY effects", () => {
     });
     expect(await env.prisma.receipt.count()).toBe(0);
   });
+
+  it("keeps the renewal effect when the confirmed action is polled again", async () => {
+    const treasury = await seedTreasury();
+    const prepared = await env.action.prepareAction({
+      kind: "RENEW_TTL",
+      ownerAddress: TEST_OWNER,
+      treasuryId: treasury.id,
+      agentId: null,
+      signerAddress: TEST_OWNER,
+      contractId: treasury.contractId,
+      method: "extendFootprintTtl",
+      args: [],
+      payload: {
+        method: "extendFootprintTtl",
+        restored: false,
+        referenceCount: 0,
+        keeperSupported: false,
+      },
+      prepared: preparedCall(),
+    });
+
+    await env.prisma.preparedAction.update({
+      where: { id: prepared.actionId },
+      data: { status: "SUBMITTED" },
+    });
+    mocks.getTransaction.mockResolvedValue({ status: "SUCCESS", ledger: 901 });
+
+    const row = await env.action.getActionById(prepared.actionId);
+    const reconciled = await env.action.reconcileAction(row);
+    expect(reconciled.status).toBe("CONFIRMED");
+
+    // Polling the action again (what the UI does after submitting) must return
+    // the same effect instead of `null`, otherwise the client cannot tell a
+    // legacy footprint extension from a keeper renewal.
+    const polled = await env.action.reconcileAndDescribe(
+      await env.action.getActionById(prepared.actionId),
+    );
+    expect(polled.status).toBe("CONFIRMED");
+    expect(polled.result).toMatchObject({ restored: false, keeperSupported: false });
+    expect(polled.result?.activityId).toEqual(expect.any(String));
+  });
 });
 
 describe("submitAction guards", () => {

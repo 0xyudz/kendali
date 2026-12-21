@@ -240,6 +240,10 @@ model PreparedAction {
   status      String    @default("PREPARED")
   txHash      String?
   error       String?
+  /// JSON of the effect applied when the action confirmed (for example the
+  /// receipt id). Persisted so polling the action later returns the same result
+  /// as the submit response instead of `null`.
+  result      String?
   expiresAt   DateTime
   createdAt   DateTime  @default(now())
   submittedAt DateTime?

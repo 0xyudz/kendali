@@ -114,6 +114,8 @@ export interface RenewTtlPayload {
   method: string;
   restored: boolean;
   referenceCount: number;
+  /** False when the deployed Wasm predates the keeper entrypoints. */
+  keeperSupported?: boolean;
 }
 
 export function contractKindForAction(kind: ActionKind): ContractKind {
@@ -307,6 +309,14 @@ export function toActionResult(
   extra: { ledger?: number | null; result?: Record<string, unknown> | null } = {},
 ): ActionResultDTO {
   const confirmed = action.status === "CONFIRMED";
+  let stored: Record<string, unknown> | null = null;
+  if (action.result) {
+    try {
+      stored = JSON.parse(action.result) as Record<string, unknown>;
+    } catch {
+      stored = null;
+    }
+  }
   return {
     id: action.id,
     kind: action.kind as ActionKind,
@@ -317,7 +327,7 @@ export function toActionResult(
     explorerUrl: confirmed ? explorerTxUrl(action.hash) : null,
     expiresAt: action.expiresAt.toISOString(),
     ledger: extra.ledger ?? null,
-    result: extra.result ?? null,
+    result: extra.result ?? stored,
   };
 }
 
@@ -550,6 +560,14 @@ async function finalizeConfirmedWithResult(
       ledger,
       createContractId,
     );
+    if (effectResult) {
+      // Persist the effect so a later poll of this action returns the same
+      // result as the submit response (the UI reads it to describe the outcome).
+      await tx.preparedAction.update({
+        where: { id: action.id },
+        data: { result: JSON.stringify(effectResult) },
+      });
+    }
   });
 
   const updated = await getActionById(action.id);
@@ -1134,6 +1152,7 @@ async function applyConfirmedEffects(
       // payment, receipt or policy snapshot to record. The activity entry keeps
       // an auditable trail of who paid the network fee to keep the state live.
       const p = payload as unknown as RenewTtlPayload;
+      const keeperSupported = p.keeperSupported !== false;
       const activity = await tx.activity.create({
         data: {
           treasuryId: treasury.id,
@@ -1147,10 +1166,11 @@ async function applyConfirmedEffects(
             method: p.method,
             restored: p.restored,
             referenceCount: p.referenceCount,
+            keeperSupported,
           }),
         },
       });
-      return { activityId: activity.id, restored: p.restored };
+      return { activityId: activity.id, restored: p.restored, keeperSupported };
     }
 
     default:

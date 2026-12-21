@@ -171,10 +171,13 @@ export function TreasuryClient({ initial, config, address }: TreasuryClientProps
       const action = await apiFetch<PreparedActionDTO>("/api/treasury/renew", { method: "POST" });
       const result = await flow.run(action);
       if (result?.status === "CONFIRMED") {
+        const legacy = result.result?.keeperSupported === false;
         flow.succeed(
-          data.ttl?.archived
+          result.result?.restored
             ? "Treasury state restored on-chain. The contract is usable again."
-            : "Treasury contract state renewed on-chain.",
+            : legacy
+              ? "Instance TTL extended on-chain. This treasury was deployed from an older contract build without the keeper entrypoints, so only its instance lifetime was renewed."
+              : "Treasury contract state renewed on-chain.",
         );
         await refresh();
       }

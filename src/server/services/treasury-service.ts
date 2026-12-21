@@ -219,11 +219,14 @@ export async function prepareRenewTreasuryState(ownerAddress: string) {
     payload: {
       method: renewal.method,
       restored: renewal.restored,
-      referenceCount: executedRefs.length,
+      referenceCount: renewal.keeperSupported ? executedRefs.length : 0,
+      keeperSupported: renewal.keeperSupported,
     },
     summary: renewal.restored
       ? "Restore archived treasury state on-chain"
-      : "Renew the treasury contract's on-chain state TTL",
+      : renewal.keeperSupported
+        ? "Renew the treasury contract's on-chain state TTL"
+        : "Extend the treasury contract's instance TTL (legacy contract: keeper entrypoints unavailable)",
   });
 }
 

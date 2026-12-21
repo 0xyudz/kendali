@@ -98,6 +98,21 @@ export function mapSimulationError(rawError: string, kind: ContractKind): AppErr
     }
   }
 
+  // `Error(WasmVm, MissingValue)` is how the Soroban host reports a function
+  // that the deployed Wasm does not export. It happens when a contract was
+  // deployed from an older build than the one this app was written against
+  // (for example a treasury created before the TTL keeper entrypoints existed),
+  // and it is not the same as a missing storage entry, which reports
+  // `Error(Storage, MissingValue)`.
+  if (/Error\(WasmVm,\s*MissingValue\)/.test(rawError)) {
+    return new AppError(
+      422,
+      "CONTRACT_ENTRYPOINT_MISSING",
+      "This contract was deployed from an older build and does not expose that function. Kendali cannot perform this operation on it.",
+      { details: { raw: truncate(rawError) } },
+    );
+  }
+
   const lower = rawError.toLowerCase();
   if (lower.includes("trustline") || lower.includes("trust line")) {
     return new AppError(

@@ -10,6 +10,7 @@ import type { OnchainPolicy } from "@/server/stellar/reads";
 const MIGRATIONS = [
   "prisma/migrations/20261221042157_init/migration.sql",
   "prisma/migrations/20261221190000_harden_actions_sessions_ratelimits/migration.sql",
+  "prisma/migrations/20261222120000_store_action_effect_result/migration.sql",
 ];
 
 export const TEST_FACTORY_ID = StrKey.encodeContract(Buffer.alloc(32, 7));

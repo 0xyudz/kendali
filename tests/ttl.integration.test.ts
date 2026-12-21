@@ -7,6 +7,8 @@ import { TEST_CONTRACT_ID, TEST_OWNER, seedPayment, seedTreasury } from "./helpe
 const mocks = vi.hoisted(() => ({
   getLedgerEntries: vi.fn(),
   getTransaction: vi.fn(),
+  simulateTransaction: vi.fn(),
+  prepareTransaction: vi.fn(),
   prepareContractCall: vi.fn(),
   prepareRestoreForCall: vi.fn(),
   getRpcAccount: vi.fn(),
@@ -25,6 +27,8 @@ vi.mock("@/server/stellar/client", async (importOriginal) => {
     getRpcServer: () => ({
       getLedgerEntries: mocks.getLedgerEntries,
       getTransaction: mocks.getTransaction,
+      simulateTransaction: mocks.simulateTransaction,
+      prepareTransaction: mocks.prepareTransaction,
     }),
     getRpcAccount: mocks.getRpcAccount,
     prepareContractCall: mocks.prepareContractCall,
@@ -197,6 +201,41 @@ describe("prepareRenewTreasuryState", () => {
       return true;
     });
   });
+
+  it("falls back to a footprint extension for a legacy treasury without keeper entrypoints", async () => {
+    const { Account } = await import("@stellar/stellar-sdk");
+    mocks.prepareContractCall.mockRejectedValue(
+      new AppError(422, "CONTRACT_ENTRYPOINT_MISSING", "older build"),
+    );
+    mocks.getRpcAccount.mockResolvedValue(new Account(TEST_OWNER, "1"));
+    mocks.simulateTransaction.mockResolvedValue({
+      latestLedger: 100,
+      minResourceFee: "100",
+      transactionData: "AAAA",
+      results: [],
+    });
+    // Return the same Transaction the helper built, exactly as the RPC server's
+    // prepareTransaction does after attaching resource data.
+    mocks.prepareTransaction.mockImplementation(async (tx: unknown) => tx);
+
+    const result = await ttl.prepareRenewTreasuryState({
+      ownerAddress: TEST_OWNER,
+      contractId: TEST_CONTRACT_ID,
+      executedRefs: ["aa".repeat(32)],
+    });
+
+    expect(result.kind).toBe("EXTEND_FOOTPRINT_TTL");
+    expect(result.method).toBe("extendFootprintTtl");
+    expect(result.keeperSupported).toBe(false);
+    expect(result.restored).toBe(false);
+    expect(result.prepared.xdr.length).toBeGreaterThan(0);
+    expect(mocks.prepareRestoreForCall).not.toHaveBeenCalled();
+    // The footprint extension does not invoke a contract entrypoint, so the
+    // keeper call is only attempted once (and rejected as unsupported).
+    expect(mocks.prepareContractCall).toHaveBeenCalledTimes(1);
+    const built = mocks.simulateTransaction.mock.calls[0][0];
+    expect(built.operations[0].type).toBe("extendFootprintTtl");
+  });
 });
 
 describe("treasury service renewal", () => {
@@ -215,14 +254,80 @@ describe("treasury service renewal", () => {
       method: string;
       restored: boolean;
       referenceCount: number;
+      keeperSupported: boolean;
     };
-    expect(payload).toEqual({ method: "renew_executed_refs", restored: false, referenceCount: 1 });
+    expect(payload).toEqual({
+      method: "renew_executed_refs",
+      restored: false,
+      referenceCount: 1,
+      keeperSupported: true,
+    });
 
     const call = mocks.prepareContractCall.mock.calls[0][0];
     const refs = (call.args[0].vec as { bytes: { value: Buffer } }[]).map((item) =>
       Buffer.from(item.bytes.value).toString("hex"),
     );
     expect(refs).toEqual([confirmed.onchainRef]);
+  });
+
+  it("records zero renewed references when a legacy treasury falls back to a footprint extension", async () => {
+    const { Account } = await import("@stellar/stellar-sdk");
+    const treasury = await seedTreasury();
+    await seedPayment({ treasuryId: treasury.id, status: "CONFIRMED" });
+    mocks.prepareContractCall.mockRejectedValue(
+      new AppError(422, "CONTRACT_ENTRYPOINT_MISSING", "older build"),
+    );
+    mocks.getRpcAccount.mockResolvedValue(new Account(TEST_OWNER, "1"));
+    mocks.simulateTransaction.mockResolvedValue({
+      latestLedger: 100,
+      minResourceFee: "100",
+      transactionData: "AAAA",
+      results: [],
+    });
+    mocks.prepareTransaction.mockImplementation(async (tx: unknown) => tx);
+
+    const action = await env.treasury.prepareRenewTreasuryState(TEST_OWNER);
+    expect(action.kind).toBe("RENEW_TTL");
+
+    const row = await env.prisma.preparedAction.findUniqueOrThrow({
+      where: { id: action.actionId },
+    });
+    const payload = JSON.parse(row.payload) as {
+      method: string;
+      restored: boolean;
+      referenceCount: number;
+      keeperSupported: boolean;
+    };
+    // The legacy contract has no entrypoint that can extend reference TTLs, so
+    // reporting a nonzero count would be false.
+    expect(payload).toEqual({
+      method: "extendFootprintTtl",
+      restored: false,
+      referenceCount: 0,
+      keeperSupported: false,
+    });
+
+    // `ExtendFootprintTtl` only extends entries in the READ-ONLY footprint.
+    // Putting the instance in the read-write footprint confirms on-chain but
+    // extends nothing, so this must stay read-only.
+    const built = mocks.simulateTransaction.mock.calls[0][0] as {
+      toEnvelope: () => {
+        v1: {
+          tx: {
+            ext: {
+              sorobanData: {
+                resources: {
+                  footprint: { readOnly: unknown[]; readWrite: unknown[] };
+                };
+              };
+            };
+          };
+        };
+      };
+    };
+    const footprint = built.toEnvelope().v1.tx.ext.sorobanData.resources.footprint;
+    expect(footprint.readOnly).toHaveLength(1);
+    expect(footprint.readWrite).toHaveLength(0);
   });
 
   it("includes the contract TTL on the treasury page and tolerates a read failure", async () => {

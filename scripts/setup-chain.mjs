@@ -210,8 +210,14 @@ async function main() {
   await ensureAssetContract(deployer, usdc);
   await ensureAssetContract(deployer, Asset.native());
 
+  // Additive redeploy: `--new-factory` (or KENDALI_DEPLOY_NEW_FACTORY=true)
+  // uploads the current Wasm and deploys a fresh factory while leaving the
+  // previous factory contract untouched on-chain and remembered in the env.
+  const forceNewFactory =
+    process.argv.includes("--new-factory") || process.env.KENDALI_DEPLOY_NEW_FACTORY === "true";
+
   const existingFactory = process.env.KENDALI_FACTORY_CONTRACT_ID || env.KENDALI_FACTORY_CONTRACT_ID;
-  if (existingFactory) {
+  if (existingFactory && !forceNewFactory) {
     try {
       const admin = await contractCall(deployer, existingFactory, "get_admin");
       console.log(`Existing factory ${existingFactory} is reachable (admin ${admin}).`);
@@ -220,6 +226,10 @@ async function main() {
     } catch {
       console.log(`Configured factory ${existingFactory} is not reachable; deploying a new one.`);
     }
+  }
+  if (existingFactory && forceNewFactory) {
+    console.log(`Keeping previous factory ${existingFactory} deployed; deploying a new factory.`);
+    writeEnv({ KENDALI_PREVIOUS_FACTORY_CONTRACT_ID: existingFactory });
   }
 
   const treasuryWasm = await uploadWasm(
