@@ -21,10 +21,6 @@ export function scString(value: string): xdr.ScVal {
   return nativeToScVal(value, { type: "string" });
 }
 
-export function scBytes(value: Buffer): xdr.ScVal {
-  return xdr.ScVal.scvBytes(value);
-}
-
 export function scBytesHex(hex: string): xdr.ScVal {
   return xdr.ScVal.scvBytes(Buffer.from(hex, "hex"));
 }

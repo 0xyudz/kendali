@@ -75,8 +75,3 @@ export async function enforceRateLimit(
     }
   }
 }
-
-/** Clears every rate-limit bucket. Intended for tests and operator tooling. */
-export async function resetRateLimits(): Promise<void> {
-  await prisma.rateLimitBucket.deleteMany({});
-}

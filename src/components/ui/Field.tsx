@@ -85,7 +85,7 @@ export function Checkbox({ label, hint, className, id, ...rest }: CheckboxProps)
       <input
         id={id}
         type="checkbox"
-        className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer rounded border-ink accent-[#0e0f0c]"
+        className="mt-0.5 h-5 w-5 shrink-0 cursor-pointer rounded border-ink accent-ink"
         {...rest}
       />
       <span>

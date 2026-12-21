@@ -66,9 +66,6 @@ export const PAYMENT_SOURCE = {
   AGENT: "AGENT",
 } as const;
 
-export type PaymentSource =
-  (typeof PAYMENT_SOURCE)[keyof typeof PAYMENT_SOURCE];
-
 export interface AgentMandate {
   active: boolean;
   canExecute: boolean;

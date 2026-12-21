@@ -7,13 +7,3 @@ export class DomainError extends Error {
     this.code = code;
   }
 }
-
-export function invariant(
-  condition: unknown,
-  code: string,
-  message: string,
-): asserts condition {
-  if (!condition) {
-    throw new DomainError(code, message);
-  }
-}

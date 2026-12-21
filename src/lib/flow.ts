@@ -1,4 +1,5 @@
 import { apiFetch, ApiError } from "./api";
+import { sleep } from "./async";
 import type { ActionResultDTO, PreparedActionDTO } from "./dto";
 import { signWithWallet } from "./wallet";
 
@@ -16,10 +17,6 @@ export interface PreparedActionFlowOptions {
   getPath: (actionId: string) => string;
   /** Overrides the network passphrase embedded in the prepared action. */
   networkPassphrase?: string;
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 export async function pollActionResult(
@@ -110,8 +107,4 @@ export async function runPreparedAction(
   });
 
   return result;
-}
-
-export function isConfirmed(result: ActionResultDTO | null): boolean {
-  return result?.status === "CONFIRMED";
 }

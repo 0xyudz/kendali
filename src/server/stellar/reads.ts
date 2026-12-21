@@ -240,11 +240,6 @@ export async function readPolicyState(treasury: TreasuryRef): Promise<PolicyRead
   return { policy, paused, dailySpent };
 }
 
-export async function readBalance(treasury: TreasuryRef): Promise<bigint> {
-  const account = await getRpcAccount(treasury.ownerAddress);
-  return getBalanceOnchain(account, treasury.contractId);
-}
-
 export async function readAllocationRules(treasury: TreasuryRef): Promise<AllocationRuleDTO[]> {
   const account = await getRpcAccount(treasury.ownerAddress);
   return getAllocationRulesOnchain(account, treasury.contractId);

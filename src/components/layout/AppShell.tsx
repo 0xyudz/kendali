@@ -21,6 +21,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { CopyButton } from "@/components/ui/CopyButton";
+import { Wordmark } from "@/components/ui/Wordmark";
 import { apiFetch, errorMessage } from "@/lib/api";
 import { shortenAddress } from "@/lib/format";
 
@@ -42,15 +43,6 @@ export const APP_NAV_ITEMS: NavItem[] = [
 
 function isActive(pathname: string, href: string): boolean {
   return pathname === href || pathname.startsWith(`${href}/`);
-}
-
-function Wordmark() {
-  return (
-    <span className="inline-flex items-baseline gap-1 font-display text-2xl font-black tracking-[-0.04em] text-ink">
-      kendali
-      <span className="inline-block h-2.5 w-2.5 rounded-full bg-primary" aria-hidden="true" />
-    </span>
-  );
 }
 
 interface AppShellProps {

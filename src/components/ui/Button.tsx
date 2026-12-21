@@ -18,7 +18,7 @@ export function buttonClasses(
       "bg-canvas-soft text-ink hover:bg-primary-pale active:bg-primary-neutral",
     variant === "tertiary" && "border border-ink bg-canvas text-ink hover:bg-canvas-soft",
     variant === "danger" && "bg-negative-bg text-white hover:bg-negative-deep active:bg-negative-darkest",
-    variant === "dark" && "bg-ink text-primary hover:bg-[#1d2018] active:bg-[#2a2e22]",
+    variant === "dark" && "bg-ink text-primary hover:bg-ink-hover active:bg-ink-active",
     className,
   );
 }

@@ -1,7 +1,6 @@
 import type { NextRequest } from "next/server";
 import { handle, ok } from "@/server/http";
-import { authenticateAgentRequest } from "@/server/services/agent-service";
-import { buildAgentProfile } from "@/server/services/payment-service";
+import { authenticateAgentRequest, buildAgentProfile } from "@/server/services/agent-service";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";

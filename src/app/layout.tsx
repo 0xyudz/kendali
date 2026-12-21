@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import "@fontsource-variable/inter";
 import "./globals.css";
+import { BRAND_COLORS } from "@/lib/brand-colors";
 
 export const metadata: Metadata = {
   title: {
@@ -13,7 +14,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#e8ebe6",
+  themeColor: BRAND_COLORS["canvas-soft"],
   width: "device-width",
   initialScale: 1,
 };

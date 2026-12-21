@@ -1,32 +1,11 @@
 import type { Config } from "tailwindcss";
+import { BRAND_COLORS } from "./src/lib/brand-colors";
 
 const config: Config = {
   content: ["./src/**/*.{ts,tsx}"],
   theme: {
     extend: {
-      colors: {
-        primary: "#9fe870",
-        "primary-active": "#cdffad",
-        "primary-neutral": "#c5edab",
-        "primary-pale": "#e2f6d5",
-        canvas: "#ffffff",
-        "canvas-soft": "#e8ebe6",
-        ink: "#0e0f0c",
-        "ink-deep": "#163300",
-        body: "#454745",
-        mute: "#868685",
-        positive: "#2ead4b",
-        "positive-deep": "#054d28",
-        warning: "#ffd11a",
-        "warning-deep": "#b86700",
-        "warning-content": "#4a3b1c",
-        negative: "#d03238",
-        "negative-deep": "#a72027",
-        "negative-darkest": "#a7000d",
-        "negative-bg": "#320707",
-        "accent-orange": "#ffc091",
-        "accent-cyan": "#38c8ff",
-      },
+      colors: { ...BRAND_COLORS },
       fontFamily: {
         sans: ["Inter Variable", "Inter", "system-ui", "sans-serif"],
         display: ["Inter Variable", "Inter", "system-ui", "sans-serif"],

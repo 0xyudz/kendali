@@ -17,7 +17,7 @@ import { Button, buttonClasses } from "@/components/ui/Button";
 import { Card, CardHeader } from "@/components/ui/Card";
 import { Field, Input, Textarea } from "@/components/ui/Field";
 import { PageHeader } from "@/components/ui/Misc";
-import { apiFetch, ApiError, errorMessage } from "@/lib/api";
+import { apiFetch, ApiError, errorMessage, makeIdempotencyKey } from "@/lib/api";
 import type {
   AiExtractionResponseDTO,
   InvoiceExtractionDTO,
@@ -31,17 +31,6 @@ const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_TEXT_CHARS = 50_000;
 const ACCEPTED_FILES = ".png,.jpg,.jpeg,.webp,.pdf,image/png,image/jpeg,image/webp,application/pdf";
 const AMOUNT_PATTERN = /^\d+(\.\d{1,7})?$/;
-
-function makeIdempotencyKey(): string {
-  try {
-    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-      return crypto.randomUUID();
-    }
-  } catch {
-    // fall through to a non-crypto unique key
-  }
-  return `ai-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
-}
 
 interface AssistantClientProps {
   config: PublicConfigDTO;

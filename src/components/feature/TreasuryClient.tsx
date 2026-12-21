@@ -28,7 +28,7 @@ import { Card, CardHeader } from "@/components/ui/Card";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Field, Input, Select } from "@/components/ui/Field";
-import { ExplorerLink, PageHeader, Stat } from "@/components/ui/Misc";
+import { ExplorerLink, PageHeader, Stat, SummaryRow } from "@/components/ui/Misc";
 import { Modal } from "@/components/ui/Modal";
 import { apiFetch, errorMessage } from "@/lib/api";
 import type { PreparedActionDTO, PublicConfigDTO, TreasuryPageData } from "@/lib/dto";
@@ -399,20 +399,14 @@ export function TreasuryClient({ initial, config, address }: TreasuryClientProps
                 <Stat label="Allowed hours" value={describeHours(policy.startHour, policy.endHour)} />
               </div>
               <div className="mt-6 space-y-3 border-t border-ink/10 pt-5 text-sm leading-5">
-                <div className="flex items-start justify-between gap-4">
-                  <span className="text-body">Allowed recipients</span>
-                  <span className="text-right font-semibold text-ink">
-                    {policy.allowedRecipients.length === 0
-                      ? "Any valid recipient"
-                      : `${policy.allowedRecipients.length} allowlisted`}
-                  </span>
-                </div>
-                <div className="flex items-start justify-between gap-4">
-                  <span className="text-body">Agents</span>
-                  <span className="text-right font-semibold text-ink">
-                    {data.activeAgentsCount} active of {data.agentsCount} registered
-                  </span>
-                </div>
+                <SummaryRow label="Allowed recipients">
+                  {policy.allowedRecipients.length === 0
+                    ? "Any valid recipient"
+                    : `${policy.allowedRecipients.length} allowlisted`}
+                </SummaryRow>
+                <SummaryRow label="Agents">
+                  {data.activeAgentsCount} active of {data.agentsCount} registered
+                </SummaryRow>
                 <div className="flex flex-wrap gap-2 pt-1">
                   <Link href="/payments" className={buttonClasses("primary", "sm")}>
                     New payment
@@ -568,7 +562,7 @@ export function TreasuryClient({ initial, config, address }: TreasuryClientProps
                   {activity.receiptId ? (
                     <Link
                       href={`/receipts/${activity.receiptId}`}
-                      className="text-sm font-semibold text-ink underline decoration-ink/30 underline-offset-4 hover:decoration-ink"
+                      className="link-inline"
                     >
                       Receipt
                     </Link>

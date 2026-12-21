@@ -215,14 +215,3 @@ export function validatePolicyInput(
     allowedRecipients: unique,
   };
 }
-
-export function describeTimeWindow(startHour: number, endHour: number): string {
-  if (startHour === 0 && endHour === 24) {
-    return "24 hours (UTC)";
-  }
-  const format = (hour: number) => `${hour.toString().padStart(2, "0")}:00`;
-  if (startHour < endHour) {
-    return `${format(startHour)}–${format(endHour)} UTC`;
-  }
-  return `${format(startHour)}–${format(endHour)} UTC (overnight)`;
-}

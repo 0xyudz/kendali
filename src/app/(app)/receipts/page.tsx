@@ -8,14 +8,10 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { ExplorerLink, PageHeader } from "@/components/ui/Misc";
 import { getSession } from "@/server/auth";
 import { getReceiptsPageData } from "@/server/services/receipt-service";
-import { formatAmount, formatDateTime, shortenAddress, shortenHash } from "@/lib/format";
+import { formatAmount, formatDateTime, looksLikeStellarAddress, shortenAddress, shortenHash } from "@/lib/format";
 import { receiptKindLabel } from "@/lib/status";
 
 export const dynamic = "force-dynamic";
-
-function isAddressLike(value: string): boolean {
-  return /^[GC][A-Z2-7]{55}$/.test(value) || /^[GC][A-Z0-9]{20,}$/i.test(value);
-}
 
 export default async function ReceiptsPage() {
   const session = await getSession();
@@ -74,9 +70,9 @@ export default async function ReceiptsPage() {
                     )}
                   </div>
                   <p className="mt-1 break-words text-sm leading-5 text-body">
-                    {isAddressLike(receipt.sender) ? shortenAddress(receipt.sender, 6, 6) : receipt.sender}
+                    {looksLikeStellarAddress(receipt.sender) ? shortenAddress(receipt.sender, 6, 6) : receipt.sender}
                     {" → "}
-                    {isAddressLike(receipt.recipient) ? shortenAddress(receipt.recipient, 6, 6) : receipt.recipient}
+                    {looksLikeStellarAddress(receipt.recipient) ? shortenAddress(receipt.recipient, 6, 6) : receipt.recipient}
                     {receipt.memo ? ` · ${receipt.memo}` : ""}
                   </p>
                   <p className="mt-0.5 text-sm leading-5 text-body">{formatDateTime(receipt.createdAt)}</p>

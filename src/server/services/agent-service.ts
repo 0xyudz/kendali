@@ -4,7 +4,7 @@ import type { NextRequest } from "next/server";
 import { isValidAccountAddress } from "@/domain/address";
 import { DomainError } from "@/domain/errors";
 import { parsePositiveStroops } from "@/domain/money";
-import type { AgentDTO, AgentsPageData, PreparedActionDTO } from "@/lib/dto";
+import type { AgentDTO, AgentProfileDTO, AgentsPageData, PreparedActionDTO } from "@/lib/dto";
 import { explorerTxUrl, getConfig } from "../config";
 import { prisma } from "../db";
 import { AppError, conflict, forbidden, notFound, unauthorized } from "../http";
@@ -16,7 +16,7 @@ import {
   type RemoveAgentPayload,
   type SetAgentPayload,
 } from "./action-service";
-import { requireTreasury } from "./treasury-service";
+import { readChainStateSafe, requireTreasury, toTreasuryDTO } from "./treasury-service";
 
 export const AGENT_API_KEY_PREFIX = "kd_";
 
@@ -441,4 +441,70 @@ export async function authenticateAgentRequest(request: NextRequest): Promise<Au
   });
 
   return { agent, treasury };
+}
+
+export async function buildAgentProfile(agent: Agent): Promise<AgentProfileDTO> {
+  const treasury = await prisma.treasury.findUniqueOrThrow({ where: { id: agent.treasuryId } });
+  const [{ chain, chainError }, agentState] = await Promise.all([
+    readChainStateSafe(treasury),
+    (async () => {
+      try {
+        return {
+          state: await readAgentState(
+            { contractId: treasury.contractId, ownerAddress: treasury.ownerAddress },
+            agent.stellarAddress,
+          ),
+          error: null as string | null,
+        };
+      } catch (error) {
+        return {
+          state: null,
+          error:
+            error instanceof AppError
+              ? error.message
+              : "Could not read the agent mandate from the Stellar network.",
+        };
+      }
+    })(),
+  ]);
+
+  return {
+    agent: {
+      id: agent.id,
+      name: agent.name,
+      stellarAddress: agent.stellarAddress,
+      status: agent.status as AgentProfileDTO["agent"]["status"],
+      perTxLimitStroops: agent.perTxLimit,
+      dailyLimitStroops: agent.dailyLimit,
+      canExecute: agent.canExecute,
+      lastUsedAt: agent.lastUsedAt?.toISOString() ?? null,
+      activatedAt: agent.activatedAt?.toISOString() ?? null,
+      revokedAt: agent.revokedAt?.toISOString() ?? null,
+      txHash: agent.txHash,
+      createdAt: agent.createdAt.toISOString(),
+      explorerUrl: agent.txHash ? explorerTxUrl(agent.txHash) : null,
+      onchain: agentState.state?.permission
+        ? {
+            active: agentState.state.permission.active,
+            canExecute: agentState.state.permission.canExecute,
+            perTxLimitStroops: agentState.state.permission.perTxLimit.toString(),
+            dailyLimitStroops: agentState.state.permission.dailyLimit.toString(),
+            spentTodayStroops: agentState.state.spentToday.toString(),
+          }
+        : null,
+    },
+    treasury: toTreasuryDTO(treasury),
+    chain,
+    chainError,
+    onchainAgent: agentState.state?.permission
+      ? {
+          active: agentState.state.permission.active,
+          canExecute: agentState.state.permission.canExecute,
+          perTxLimitStroops: agentState.state.permission.perTxLimit.toString(),
+          dailyLimitStroops: agentState.state.permission.dailyLimit.toString(),
+          spentTodayStroops: agentState.state.spentToday.toString(),
+        }
+      : null,
+    onchainAgentError: agentState.error,
+  };
 }

@@ -106,19 +106,3 @@ export function bpsToPercent(bps: number): string {
   const fraction = (bps % 100).toString().padStart(2, "0").replace(/0+$/, "");
   return fraction.length > 0 ? `${whole}.${fraction}` : `${whole}`;
 }
-
-export function toBigInt(value: bigint | number | string): bigint {
-  if (typeof value === "bigint") {
-    return value;
-  }
-  if (typeof value === "number") {
-    if (!Number.isSafeInteger(value)) {
-      throw new DomainError("INVALID_INTEGER", "Value is outside the safe range.");
-    }
-    return BigInt(value);
-  }
-  if (!/^-?\d+$/.test(value)) {
-    throw new DomainError("INVALID_INTEGER", "Value must be an integer.");
-  }
-  return BigInt(value);
-}

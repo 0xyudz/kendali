@@ -15,7 +15,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button, buttonClasses } from "@/components/ui/Button";
 import { Card, CardHeader } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { ExplorerLink, PageHeader, Stat } from "@/components/ui/Misc";
+import { ExplorerLink, PageHeader, Stat, SummaryRow } from "@/components/ui/Misc";
 import { apiFetch, errorMessage } from "@/lib/api";
 import type { PoliciesPageData, PreparedActionDTO } from "@/lib/dto";
 import {
@@ -158,20 +158,14 @@ export function PoliciesClient({ initial, address, assetCode }: PoliciesClientPr
               />
             </div>
             <div className="mt-6 grid gap-3 border-t border-ink/10 pt-5 text-sm leading-5 sm:grid-cols-2">
-              <div className="flex items-start justify-between gap-4">
-                <span className="text-body">Allowed hours</span>
-                <span className="text-right font-semibold text-ink">
-                  {describeHours(policy.startHour, policy.endHour)}
-                </span>
-              </div>
-              <div className="flex items-start justify-between gap-4">
-                <span className="text-body">Allowed recipients</span>
-                <span className="text-right font-semibold text-ink">
-                  {policy.allowedRecipients.length === 0
-                    ? "Any valid recipient"
-                    : `${policy.allowedRecipients.length} allowlisted`}
-                </span>
-              </div>
+              <SummaryRow label="Allowed hours">
+                {describeHours(policy.startHour, policy.endHour)}
+              </SummaryRow>
+              <SummaryRow label="Allowed recipients">
+                {policy.allowedRecipients.length === 0
+                  ? "Any valid recipient"
+                  : `${policy.allowedRecipients.length} allowlisted`}
+              </SummaryRow>
               {policy.allowedRecipients.length > 0 ? (
                 <ul className="space-y-1 sm:col-span-2">
                   {policy.allowedRecipients.map((recipient) => (

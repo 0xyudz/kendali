@@ -26,13 +26,10 @@ import {
   formatAmount,
   formatBpsPercent,
   formatDateTime,
+  looksLikeStellarAddress,
   shortenAddress,
 } from "@/lib/format";
 import { receiptKindLabel } from "@/lib/status";
-
-function isAddressLike(value: string): boolean {
-  return /^[GC][A-Z2-7]{55}$/.test(value);
-}
 
 function distributionsFromMetadata(metadata: Record<string, unknown> | null): AllocationShareDTO[] {
   if (!metadata || metadata.kind !== "ALLOCATION") return [];
@@ -190,10 +187,10 @@ export function ReceiptDetailClient({ initialReceipt }: ReceiptDetailClientProps
             <div>
               <dt className="text-xs font-semibold uppercase tracking-[0.1em] text-body">Sender</dt>
               <dd className="mt-1 flex items-start justify-between gap-3">
-                <span className={isAddressLike(receipt.sender) ? "break-all font-mono text-xs text-ink" : "break-words font-semibold text-ink"}>
+                <span className={looksLikeStellarAddress(receipt.sender) ? "break-all font-mono text-xs text-ink" : "break-words font-semibold text-ink"}>
                   {receipt.sender}
                 </span>
-                {isAddressLike(receipt.sender) ? (
+                {looksLikeStellarAddress(receipt.sender) ? (
                   <CopyButton value={receipt.sender} label="Copy sender address" className="h-8 w-8" />
                 ) : null}
               </dd>
@@ -201,10 +198,10 @@ export function ReceiptDetailClient({ initialReceipt }: ReceiptDetailClientProps
             <div>
               <dt className="text-xs font-semibold uppercase tracking-[0.1em] text-body">Recipient</dt>
               <dd className="mt-1 flex items-start justify-between gap-3">
-                <span className={isAddressLike(receipt.recipient) ? "break-all font-mono text-xs text-ink" : "break-words font-semibold text-ink"}>
+                <span className={looksLikeStellarAddress(receipt.recipient) ? "break-all font-mono text-xs text-ink" : "break-words font-semibold text-ink"}>
                   {receipt.recipient}
                 </span>
-                {isAddressLike(receipt.recipient) ? (
+                {looksLikeStellarAddress(receipt.recipient) ? (
                   <CopyButton value={receipt.recipient} label="Copy recipient address" className="h-8 w-8" />
                 ) : null}
               </dd>

@@ -1,10 +1,6 @@
 import clsx from "clsx";
-import { ExternalLink, Loader2 } from "lucide-react";
+import { ExternalLink } from "lucide-react";
 import type { ReactNode } from "react";
-
-export function Spinner({ className }: { className?: string }) {
-  return <Loader2 className={clsx("h-4 w-4 animate-spin", className)} aria-hidden="true" />;
-}
 
 interface PageHeaderProps {
   eyebrow?: string;
@@ -13,14 +9,16 @@ interface PageHeaderProps {
   actions?: ReactNode;
 }
 
+/** Display title style shared by page headers and the standalone error/404 pages. */
+export const PAGE_TITLE_CLASS =
+  "mt-2 font-display text-[32px] font-black leading-[1.04] tracking-[-0.03em] text-ink sm:text-[40px]";
+
 export function PageHeader({ eyebrow, title, description, actions }: PageHeaderProps) {
   return (
     <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
       <div className="min-w-0">
         {eyebrow ? <p className="eyebrow">{eyebrow}</p> : null}
-        <h1 className="mt-2 font-display text-[32px] font-black leading-[1.04] tracking-[-0.03em] text-ink sm:text-[40px]">
-          {title}
-        </h1>
+        <h1 className={PAGE_TITLE_CLASS}>{title}</h1>
         {description ? (
           <p className="mt-2 max-w-2xl text-base leading-6 text-body">{description}</p>
         ) : null}
@@ -42,14 +40,26 @@ export function ExplorerLink({ href, children, className }: ExplorerLinkProps) {
       href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className={clsx(
-        "inline-flex items-center gap-1 text-sm font-semibold text-ink underline decoration-ink/30 underline-offset-4 transition-colors hover:decoration-ink",
-        className,
-      )}
+      className={clsx("link-inline inline-flex items-center gap-1", className)}
     >
       {children}
       <ExternalLink className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
     </a>
+  );
+}
+
+interface SummaryRowProps {
+  label: ReactNode;
+  children: ReactNode;
+}
+
+/** Label/value row used in the read-only policy summary blocks. */
+export function SummaryRow({ label, children }: SummaryRowProps) {
+  return (
+    <div className="flex items-start justify-between gap-4">
+      <span className="text-body">{label}</span>
+      <span className="text-right font-semibold text-ink">{children}</span>
+    </div>
   );
 }
 

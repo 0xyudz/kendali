@@ -42,11 +42,6 @@ export function getHorizonServer(): Horizon.Server {
   return cachedHorizon.server;
 }
 
-export function resetStellarClients(): void {
-  cachedRpc = null;
-  cachedHorizon = null;
-}
-
 export function networkPassphrase(): string {
   return getConfig().stellar.networkPassphrase;
 }
@@ -281,17 +276,6 @@ export async function simulateViewWithAccount(
     );
   }
   return { retval: success.result.retval, raw: success };
-}
-
-export async function simulateView(
-  contractId: string,
-  method: string,
-  args: xdr.ScVal[],
-  sourceAddress: string,
-  kind: ContractKind = "treasury",
-): Promise<SimulationSuccess> {
-  const account = await getRpcAccount(sourceAddress);
-  return simulateViewWithAccount(account, contractId, method, args, kind);
 }
 
 export interface PreparedContractCall {

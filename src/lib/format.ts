@@ -16,6 +16,15 @@ export function shortenHash(hash: string): string {
   return shortenAddress(hash, 8, 8);
 }
 
+/**
+ * True when a displayed value is a Stellar account/contract address, either in
+ * full (G…/C… 56 chars) or already shortened with an ellipsis. Used to decide
+ * between monospace address rendering and plain label rendering.
+ */
+export function looksLikeStellarAddress(value: string): boolean {
+  return /^[GC][A-Z2-7]{55}$/.test(value) || /^[GC][A-Z2-7]{2,}…[A-Z2-7]{2,}$/.test(value);
+}
+
 export function formatAmount(
   stroops: string | null | undefined,
   options: { minimumFractionDigits?: number; maximumFractionDigits?: number } = {},
@@ -61,25 +70,11 @@ const DATE_TIME_FORMAT = new Intl.DateTimeFormat("en-US", {
   timeZone: "UTC",
 });
 
-const DATE_FORMAT = new Intl.DateTimeFormat("en-US", {
-  month: "short",
-  day: "numeric",
-  year: "numeric",
-  timeZone: "UTC",
-});
-
 export function formatDateTime(iso: string | null | undefined): string {
   if (!iso) return "—";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "—";
   return `${DATE_TIME_FORMAT.format(date)} UTC`;
-}
-
-export function formatDate(iso: string | null | undefined): string {
-  if (!iso) return "—";
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "—";
-  return DATE_FORMAT.format(date);
 }
 
 export function humanizeStatus(status: string): string {

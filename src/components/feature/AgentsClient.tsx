@@ -1,41 +1,23 @@
 "use client";
 
-import {
-  Ban,
-  Bot,
-  KeyRound,
-  Pause,
-  Pencil,
-  Play,
-  RefreshCw,
-  Terminal,
-  UserPlus,
-} from "lucide-react";
+import { Bot, KeyRound, RefreshCw, UserPlus } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { ActionFeedback, useActionFlow } from "@/components/feature/ActionFlow";
+import { AgentApiCard } from "@/components/feature/agent/AgentApiCard";
+import { AgentCard } from "@/components/feature/agent/AgentCard";
+import { AgentMandateFields } from "@/components/feature/agent/AgentMandateFields";
 import { Alert } from "@/components/ui/Alert";
 import { Badge } from "@/components/ui/Badge";
 import { Button, buttonClasses } from "@/components/ui/Button";
 import { Card, CardHeader } from "@/components/ui/Card";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { Checkbox, Field, Input } from "@/components/ui/Field";
-import { ExplorerLink, PageHeader, Stat } from "@/components/ui/Misc";
+import { PageHeader } from "@/components/ui/Misc";
 import { Modal } from "@/components/ui/Modal";
 import { apiFetch, errorMessage } from "@/lib/api";
-import type {
-  AgentDTO,
-  AgentsPageData,
-  PreparedActionDTO,
-} from "@/lib/dto";
-import {
-  formatAmount,
-  formatDateTime,
-  formatExactAmount,
-  shortenAddress,
-} from "@/lib/format";
-import { agentStatusTone } from "@/lib/status";
+import type { AgentDTO, AgentsPageData, PreparedActionDTO } from "@/lib/dto";
+import { formatExactAmount } from "@/lib/format";
 
 interface AgentsClientProps {
   initial: AgentsPageData;
@@ -357,67 +339,18 @@ export function AgentsClient({
               description="The agent must have its own Stellar account (G…). You provide the public address only — Kendali never asks for or stores agent secret keys."
             />
             <div className="mt-6 space-y-4">
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Agent name" htmlFor="agent-name" hint="Shown in payment proposals and history.">
-                  <Input
-                    id="agent-name"
-                    placeholder="Treasury Ops Bot"
-                    value={name}
-                    onChange={(event) => setName(event.target.value)}
-                    disabled={registering}
-                    maxLength={60}
-                  />
-                </Field>
-                <Field
-                  label="Agent Stellar address"
-                  htmlFor="agent-address"
-                  hint="The agent's own Stellar account (G…). It signs its executions with this account."
-                >
-                  <Input
-                    id="agent-address"
-                    className="font-mono text-sm"
-                    placeholder="G…"
-                    value={stellarAddress}
-                    onChange={(event) => setStellarAddress(event.target.value)}
-                    disabled={registering}
-                  />
-                </Field>
-                <Field
-                  label={`Per-transaction limit (${unit})`}
-                  htmlFor="agent-per-tx"
-                  hint="Maximum amount the agent can pay in one transaction."
-                >
-                  <Input
-                    id="agent-per-tx"
-                    inputMode="decimal"
-                    placeholder="10"
-                    value={perTxLimit}
-                    onChange={(event) => setPerTxLimit(event.target.value)}
-                    disabled={registering}
-                  />
-                </Field>
-                <Field
-                  label={`Daily limit (${unit})`}
-                  htmlFor="agent-daily"
-                  hint="Maximum the agent can spend per UTC day. Must be at least the per-transaction limit."
-                >
-                  <Input
-                    id="agent-daily"
-                    inputMode="decimal"
-                    placeholder="50"
-                    value={dailyLimit}
-                    onChange={(event) => setDailyLimit(event.target.value)}
-                    disabled={registering}
-                  />
-                </Field>
-              </div>
-              <Checkbox
-                id="agent-can-execute"
-                label="Allow this agent to execute payments"
-                hint="When disabled, the agent can propose payments but cannot execute them on-chain."
-                checked={canExecute}
-                onChange={(event) => setCanExecute(event.target.checked)}
+              <AgentMandateFields
+                idPrefix="agent"
+                unit={unit}
                 disabled={registering}
+                values={{ name, perTxLimit, dailyLimit, canExecute }}
+                onChange={(patch) => {
+                  if (patch.name !== undefined) setName(patch.name);
+                  if (patch.perTxLimit !== undefined) setPerTxLimit(patch.perTxLimit);
+                  if (patch.dailyLimit !== undefined) setDailyLimit(patch.dailyLimit);
+                  if (patch.canExecute !== undefined) setCanExecute(patch.canExecute);
+                }}
+                addressField={{ value: stellarAddress, onChange: setStellarAddress }}
               />
               {registerError ? (
                 <Alert tone="error" title="Could not register agent">
@@ -461,222 +394,31 @@ export function AgentsClient({
               />
             ) : (
               <ul className="mt-5 space-y-4">
-                {agents.map((agent) => {
-                  const onchain = agent.onchain;
-                  const agentBusy = flow.busy && activeAgentId === agent.id;
-                  const canActivate = agent.status === "PENDING" || agent.status === "PAUSED";
-                  const canPause = agent.status === "ACTIVE";
-                  const canModify = agent.status !== "REVOKED";
-                  return (
-                    <li key={agent.id} className="rounded-xl border border-ink/10 p-5">
-                      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                        <div className="min-w-0 flex-1 space-y-3">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <h3 className="font-display text-xl font-semibold leading-7 tracking-[-0.01em] text-ink">
-                              {agent.name}
-                            </h3>
-                            <Badge tone={agentStatusTone(agent.status)}>{agent.status}</Badge>
-                            {agent.status !== "PENDING" && agent.status !== "REVOKED" ? (
-                              <Badge tone={onchain?.active ? "positive" : "warning"}>
-                                {onchain ? (onchain.active ? "Active on-chain" : "Inactive on-chain") : "No on-chain mandate"}
-                              </Badge>
-                            ) : null}
-                            <Badge tone={agent.canExecute ? "outline" : "neutral"}>
-                              {agent.canExecute ? "Can execute" : "Propose only"}
-                            </Badge>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2 text-sm leading-5 text-body">
-                            <span className="font-mono text-xs text-ink" title={agent.stellarAddress}>
-                              {shortenAddress(agent.stellarAddress, 8, 8)}
-                            </span>
-                            <CopyButton value={agent.stellarAddress} label="Copy agent address" className="h-7 w-7" />
-                            <a
-                              href={`${explorerBase}/account/${agent.stellarAddress}`}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="text-sm font-semibold text-ink underline decoration-ink/30 underline-offset-4 hover:decoration-ink"
-                            >
-                              Account on Explorer
-                            </a>
-                          </div>
-                          <div className="grid grid-cols-2 gap-x-4 gap-y-4 sm:grid-cols-4">
-                            <Stat
-                              label="Per-tx limit"
-                              value={`${formatAmount(agent.perTxLimitStroops)} ${unit}`}
-                              hint={
-                                onchain && onchain.perTxLimitStroops !== agent.perTxLimitStroops
-                                  ? `On-chain: ${formatAmount(onchain.perTxLimitStroops)}`
-                                  : undefined
-                              }
-                            />
-                            <Stat
-                              label="Daily limit"
-                              value={`${formatAmount(agent.dailyLimitStroops)} ${unit}`}
-                              hint={
-                                onchain && onchain.dailyLimitStroops !== agent.dailyLimitStroops
-                                  ? `On-chain: ${formatAmount(onchain.dailyLimitStroops)}`
-                                  : undefined
-                              }
-                            />
-                            <Stat
-                              label="Spent today"
-                              value={onchain ? `${formatAmount(onchain.spentTodayStroops)} ${unit}` : "—"}
-                              hint={onchain ? "UTC day, on-chain" : "Read from chain when active"}
-                            />
-                            <Stat
-                              label="Last API use"
-                              value={agent.lastUsedAt ? formatDateTime(agent.lastUsedAt) : "Never"}
-                            />
-                          </div>
-                          <p className="text-xs leading-4 text-body">
-                            Registered {formatDateTime(agent.createdAt)}
-                            {agent.activatedAt ? ` · Activated ${formatDateTime(agent.activatedAt)}` : ""}
-                            {agent.revokedAt ? ` · Revoked ${formatDateTime(agent.revokedAt)}` : ""}
-                          </p>
-                          {agent.explorerUrl ? (
-                            <div>
-                              <ExplorerLink href={agent.explorerUrl}>Latest mandate transaction</ExplorerLink>
-                            </div>
-                          ) : null}
-                        </div>
-
-                        {canModify ? (
-                          <div className="flex shrink-0 flex-wrap gap-2 lg:flex-col">
-                            {canActivate ? (
-                              <Button
-                                size="sm"
-                                onClick={() => handleStateChange(agent, "activate")}
-                                loading={agentBusy}
-                                disabled={busy}
-                              >
-                                {!agentBusy ? <Play className="h-4 w-4" aria-hidden="true" /> : null}
-                                {agent.status === "PAUSED" ? "Resume on-chain" : "Activate on-chain"}
-                              </Button>
-                            ) : null}
-                            {canPause ? (
-                              <Button
-                                variant="secondary"
-                                size="sm"
-                                onClick={() => handleStateChange(agent, "pause")}
-                                loading={agentBusy}
-                                disabled={busy}
-                              >
-                                {!agentBusy ? <Pause className="h-4 w-4" aria-hidden="true" /> : null}
-                                Pause on-chain
-                              </Button>
-                            ) : null}
-                            <Button
-                              variant="tertiary"
-                              size="sm"
-                              onClick={() => openEdit(agent)}
-                              disabled={busy}
-                            >
-                              <Pencil className="h-4 w-4" aria-hidden="true" />
-                              Edit mandate
-                            </Button>
-                            <Button
-                              variant="tertiary"
-                              size="sm"
-                              onClick={() => { setRotateTarget(agent); setRotateError(null); }}
-                              disabled={busy}
-                            >
-                              <KeyRound className="h-4 w-4" aria-hidden="true" />
-                              Rotate API key
-                            </Button>
-                            <Button
-                              variant="tertiary"
-                              size="sm"
-                              onClick={() => { setRevokeTarget(agent); setRevokeError(null); }}
-                              disabled={busy}
-                            >
-                              <Ban className="h-4 w-4" aria-hidden="true" />
-                              Revoke
-                            </Button>
-                          </div>
-                        ) : (
-                          <p className="max-w-[220px] text-sm leading-5 text-body">
-                            Revoked agents cannot be reactivated. Register a new agent account to restore automation.
-                          </p>
-                        )}
-                      </div>
-                    </li>
-                  );
-                })}
+                {agents.map((agent) => (
+                  <AgentCard
+                    key={agent.id}
+                    agent={agent}
+                    unit={unit}
+                    explorerBase={explorerBase}
+                    busy={busy}
+                    agentBusy={flow.busy && activeAgentId === agent.id}
+                    onStateChange={handleStateChange}
+                    onEdit={openEdit}
+                    onRotateKey={(target) => {
+                      setRotateTarget(target);
+                      setRotateError(null);
+                    }}
+                    onRevoke={(target) => {
+                      setRevokeTarget(target);
+                      setRevokeError(null);
+                    }}
+                  />
+                ))}
               </ul>
             )}
           </Card>
 
-          <Card padding="lg">
-            <CardHeader
-              icon={<Terminal className="h-5 w-5" />}
-              title="Agent API"
-              description="Your agent's backend uses the API key with bearer authentication. Agents sign prepared transactions with their own Stellar account; Kendali never holds agent secret keys."
-            />
-            <div className="mt-5 space-y-5">
-              <div className="rounded-lg bg-canvas-soft p-4 text-sm leading-5 text-body">
-                <p>
-                  <span className="font-semibold text-ink">Authentication:</span>{" "}
-                  <code className="font-mono text-xs text-ink">Authorization: Bearer kd_…</code>. Only agents with
-                  status ACTIVE are accepted. Requests are rate limited per agent.
-                </p>
-                <ul className="mt-3 list-disc space-y-1 pl-5">
-                  <li>Agents can pay only below your approval threshold, within their per-transaction and daily limits, when can-execute is enabled and the treasury policy allows the payment.</li>
-                  <li>Payments at or above the threshold, or outside the agent mandate, become proposals that wait for your approval.</li>
-                  <li>Agents cannot allocate treasury funds, withdraw, pause the treasury or change the policy — those are owner-only on-chain operations.</li>
-                  <li>If the agent account has no XLM for network fees, fund it first; otherwise submission fails at the Stellar network.</li>
-                </ul>
-              </div>
-
-              <ol className="space-y-3 text-sm leading-5">
-                {[
-                  ["GET", "/api/agent/me", "Agent profile, treasury, on-chain policy and current mandate."],
-                  ["POST", "/api/agent/payments", "Propose a payment: { recipient, amount, description, invoiceReference?, idempotencyKey? }. Returns { payment, idempotent }."],
-                  ["GET", "/api/agent/payments/:id", "Check one of the agent's payment proposals."],
-                  ["POST", "/api/agent/payments/:id/execute", "Prepare the on-chain pay transaction for an APPROVED proposal. Returns a prepared action with xdr, hash, actionId and networkPassphrase."],
-                  ["POST", "/api/agent/actions/:id/submit", "Submit { signedXdr } after signing the prepared xdr with the agent's Stellar account."],
-                  ["GET", "/api/agent/actions/:id", "Poll the action until it is CONFIRMED or FAILED."],
-                ].map(([method, path, description]) => (
-                  <li key={`${method}-${path}`} className="flex flex-col gap-1 sm:flex-row sm:items-start sm:gap-3">
-                    <span className="flex shrink-0 items-center gap-2">
-                      <Badge tone={method === "GET" ? "neutral" : "dark"} className="px-2 py-0.5 font-mono text-xs">
-                        {method}
-                      </Badge>
-                      <code className="font-mono text-xs text-ink">{path}</code>
-                    </span>
-                    <span className="text-body">{description}</span>
-                  </li>
-                ))}
-              </ol>
-
-              <div>
-                <div className="mb-2 flex items-center justify-between gap-3">
-                  <p className="text-sm font-semibold text-ink">Example: propose and execute within the mandate</p>
-                  <CopyButton
-                    value={`API_KEY="kd_your_agent_key"\nBASE="${appUrl}"\n\n# 1. Propose a payment (idempotent)\ncurl -s -X POST "$BASE/api/agent/payments" \\\n  -H "Authorization: Bearer $API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{"recipient":"G_RECIPIENT","amount":"10","description":"API usage fee","idempotencyKey":"inv-1042"}'\n\n# 2. Prepare execution for an APPROVED proposal\ncurl -s -X POST "$BASE/api/agent/payments/PAYMENT_ID/execute" \\\n  -H "Authorization: Bearer $API_KEY"\n\n# 3. Sign the returned xdr with the agent's Stellar account, then submit\ncurl -s -X POST "$BASE/api/agent/actions/ACTION_ID/submit" \\\n  -H "Authorization: Bearer $API_KEY" \\\n  -H "Content-Type: application/json" \\\n  -d '{"signedXdr":"SIGNED_XDR"}'`}
-                    label="Copy agent API example"
-                  />
-                </div>
-                <pre className="code-block">{`API_KEY="kd_your_agent_key"
-BASE="${appUrl}"
-
-# 1. Propose a payment (idempotent)
-curl -s -X POST "$BASE/api/agent/payments" \\
-  -H "Authorization: Bearer $API_KEY" \\
-  -H "Content-Type: application/json" \\
-  -d '{"recipient":"G_RECIPIENT","amount":"10","description":"API usage fee","idempotencyKey":"inv-1042"}'
-
-# 2. Prepare execution for an APPROVED proposal
-curl -s -X POST "$BASE/api/agent/payments/PAYMENT_ID/execute" \\
-  -H "Authorization: Bearer $API_KEY"
-
-# 3. Sign the returned xdr with the agent's Stellar account, then submit
-curl -s -X POST "$BASE/api/agent/actions/ACTION_ID/submit" \\
-  -H "Authorization: Bearer $API_KEY" \\
-  -H "Content-Type: application/json" \\
-  -d '{"signedXdr":"SIGNED_XDR"}'`}</pre>
-              </div>
-            </div>
-          </Card>
+          <AgentApiCard appUrl={appUrl} />
         </>
       )}
 
@@ -714,42 +456,13 @@ curl -s -X POST "$BASE/api/agent/actions/ACTION_ID/submit" \\
         }
       >
         <div className="space-y-4">
-          <Field label="Agent name" htmlFor="edit-agent-name">
-            <Input
-              id="edit-agent-name"
-              value={editForm.name}
-              onChange={(event) => setEditForm((form) => ({ ...form, name: event.target.value }))}
-              disabled={editSaving}
-              maxLength={60}
-            />
-          </Field>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field label={`Per-transaction limit (${unit})`} htmlFor="edit-agent-per-tx">
-              <Input
-                id="edit-agent-per-tx"
-                inputMode="decimal"
-                value={editForm.perTxLimit}
-                onChange={(event) => setEditForm((form) => ({ ...form, perTxLimit: event.target.value }))}
-                disabled={editSaving}
-              />
-            </Field>
-            <Field label={`Daily limit (${unit})`} htmlFor="edit-agent-daily">
-              <Input
-                id="edit-agent-daily"
-                inputMode="decimal"
-                value={editForm.dailyLimit}
-                onChange={(event) => setEditForm((form) => ({ ...form, dailyLimit: event.target.value }))}
-                disabled={editSaving}
-              />
-            </Field>
-          </div>
-          <Checkbox
-            id="edit-agent-can-execute"
-            label="Allow this agent to execute payments"
-            hint="When disabled, the agent can propose payments but cannot execute them on-chain."
-            checked={editForm.canExecute}
-            onChange={(event) => setEditForm((form) => ({ ...form, canExecute: event.target.checked }))}
+          <AgentMandateFields
+            idPrefix="edit-agent"
+            unit={unit}
             disabled={editSaving}
+            nameField="compact"
+            values={editForm}
+            onChange={(patch) => setEditForm((form) => ({ ...form, ...patch }))}
           />
           {editError ? (
             <Alert tone="error" title="Could not update agent">

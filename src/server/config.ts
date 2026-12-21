@@ -276,24 +276,12 @@ export function getAssetConfig(code: string): AssetConfig | undefined {
   return getConfig().stellar.assets.find((asset) => asset.code === code);
 }
 
-export function requireAssetConfig(code: string): AssetConfig {
-  const asset = getAssetConfig(code);
-  if (!asset) {
-    throw new ConfigError([`Unsupported asset "${code}".`]);
-  }
-  return asset;
-}
-
 export function explorerTxUrl(hash: string): string {
   return `${getConfig().stellar.explorerBase}/tx/${hash}`;
 }
 
 export function explorerContractUrl(contractId: string): string {
   return `${getConfig().stellar.explorerBase}/contract/${contractId}`;
-}
-
-export function explorerAccountUrl(address: string): string {
-  return `${getConfig().stellar.explorerBase}/account/${address}`;
 }
 
 export function getPublicConfig(): {

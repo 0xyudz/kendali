@@ -13,20 +13,12 @@ import {
 import Link from "next/link";
 import { ConnectPanel } from "@/components/feature/ConnectPanel";
 import { buttonClasses } from "@/components/ui/Button";
+import { Wordmark } from "@/components/ui/Wordmark";
 import type { PublicConfigDTO } from "@/lib/dto";
 import { getSession } from "@/server/auth";
 import { ConfigError, getPublicConfig } from "@/server/config";
 
 export const dynamic = "force-dynamic";
-
-function Wordmark() {
-  return (
-    <span className="inline-flex items-baseline gap-1 font-display text-2xl font-black tracking-[-0.04em] text-ink">
-      kendali
-      <span className="inline-block h-2.5 w-2.5 rounded-full bg-primary" aria-hidden="true" />
-    </span>
-  );
-}
 
 const FEATURES = [
   {
@@ -279,7 +271,7 @@ export default async function LandingPage() {
                   "Agent mandates checked independently from the owner",
                   "Replay protection for every payment and allocation reference",
                 ].map((item) => (
-                  <li key={item} className="flex items-start gap-2.5 rounded-lg bg-[#1b1d17] p-4 text-sm leading-5">
+                  <li key={item} className="flex items-start gap-2.5 rounded-lg bg-ink-raised p-4 text-sm leading-5">
                     <FileCheck2 className="mt-0.5 h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
                     <span>{item}</span>
                   </li>

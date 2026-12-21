@@ -18,12 +18,12 @@
   }
 
   ::selection {
-    background: #9fe870;
-    color: #0e0f0c;
+    background: theme("colors.primary");
+    color: theme("colors.ink");
   }
 
   :focus-visible {
-    outline: 2px solid #0e0f0c;
+    outline: 2px solid theme("colors.ink");
     outline-offset: 2px;
   }
 
@@ -69,28 +69,15 @@
     @apply font-display font-black tracking-[-0.035em] text-ink;
   }
 
-  .section-title {
-    @apply font-display text-[28px] font-semibold leading-9 tracking-[-0.02em] text-ink sm:text-[32px];
-  }
-
   .card-title {
     @apply font-display text-xl font-semibold leading-7 tracking-[-0.01em] text-ink;
-  }
-
-  .divider {
-    @apply border-t border-ink/10;
   }
 
   .code-block {
     @apply overflow-x-auto rounded-md bg-ink p-4 font-mono text-xs leading-6 text-canvas-soft;
   }
 
-  .no-scrollbar::-webkit-scrollbar {
-    display: none;
-  }
-
-  .no-scrollbar {
-    -ms-overflow-style: none;
-    scrollbar-width: none;
+  .link-inline {
+    @apply text-sm font-semibold text-ink underline decoration-ink/30 underline-offset-4 transition-colors hover:decoration-ink;
   }
 }

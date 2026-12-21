@@ -7,7 +7,14 @@ import { Badge } from "@/components/ui/Badge";
 import { Card } from "@/components/ui/Card";
 import { CopyButton } from "@/components/ui/CopyButton";
 import { ExplorerLink } from "@/components/ui/Misc";
-import { formatAmount, formatBpsPercent, formatDateTime, shortenAddress } from "@/lib/format";
+import { Wordmark } from "@/components/ui/Wordmark";
+import {
+  formatAmount,
+  formatBpsPercent,
+  formatDateTime,
+  looksLikeStellarAddress,
+  shortenAddress,
+} from "@/lib/format";
 import { receiptKindLabel } from "@/lib/status";
 import { AppError, clientIpFromHeaderValues } from "@/server/http";
 import { enforceRateLimit } from "@/server/rate-limit";
@@ -20,19 +27,6 @@ export const metadata: Metadata = {
   description: "A verifiable Stellar payment receipt shared through Kendali.",
   robots: { index: false, follow: false },
 };
-
-function Wordmark() {
-  return (
-    <span className="inline-flex items-baseline gap-1 font-display text-2xl font-black tracking-[-0.04em] text-ink">
-      kendali
-      <span className="inline-block h-2.5 w-2.5 rounded-full bg-primary" aria-hidden="true" />
-    </span>
-  );
-}
-
-function isAddressLike(value: string): boolean {
-  return /^[GC][A-Z2-7]{55}$/.test(value);
-}
 
 export default async function PublicReceiptPage({
   params,
@@ -122,10 +116,10 @@ export default async function PublicReceiptPage({
             <div>
               <p className="text-xs font-semibold uppercase tracking-[0.1em] text-body">From</p>
               <div className="mt-1 flex items-start justify-between gap-3">
-                <p className={isAddressLike(receipt.sender) ? "break-all font-mono text-xs text-ink" : "break-words text-base font-semibold text-ink"}>
+                <p className={looksLikeStellarAddress(receipt.sender) ? "break-all font-mono text-xs text-ink" : "break-words text-base font-semibold text-ink"}>
                   {receipt.sender}
                 </p>
-                {isAddressLike(receipt.sender) ? (
+                {looksLikeStellarAddress(receipt.sender) ? (
                   <CopyButton value={receipt.sender} label="Copy sender address" className="h-8 w-8" />
                 ) : null}
               </div>
@@ -133,10 +127,10 @@ export default async function PublicReceiptPage({
             <div>
               <p className="text-xs font-semibold uppercase tracking-[0.1em] text-body">To</p>
               <div className="mt-1 flex items-start justify-between gap-3">
-                <p className={isAddressLike(receipt.recipient) ? "break-all font-mono text-xs text-ink" : "break-words text-base font-semibold text-ink"}>
+                <p className={looksLikeStellarAddress(receipt.recipient) ? "break-all font-mono text-xs text-ink" : "break-words text-base font-semibold text-ink"}>
                   {receipt.recipient}
                 </p>
-                {isAddressLike(receipt.recipient) ? (
+                {looksLikeStellarAddress(receipt.recipient) ? (
                   <CopyButton value={receipt.recipient} label="Copy recipient address" className="h-8 w-8" />
                 ) : null}
               </div>
