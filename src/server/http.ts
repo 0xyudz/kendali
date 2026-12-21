@@ -146,18 +146,37 @@ export async function parseJson<S extends ZodTypeAny>(
 }
 
 /**
+ * Origins allowed to call cookie-authenticated mutation endpoints: the
+ * configured APP_URL origin, plus the origin the request was actually
+ * addressed to (Host header). The browser sets Origin itself and it cannot be
+ * forged cross-site, so matching it against the host the request reached keeps
+ * localhost, LAN addresses, and reverse-proxy hostnames working while
+ * rejecting other sites.
+ */
+function allowedOrigins(request: NextRequest): Set<string> {
+  const origins = new Set<string>([new URL(getConfig().appUrl).origin]);
+  const forwardedHost = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
+  const host = forwardedHost || request.headers.get("host")?.trim();
+  if (host) {
+    const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim();
+    const protocol = forwardedProto ? `${forwardedProto}:` : request.nextUrl.protocol;
+    origins.add(`${protocol}//${host}`);
+  }
+  return origins;
+}
+
+/**
  * CSRF defence-in-depth for cookie-authenticated mutation endpoints. Browser
- * requests must come from the configured app origin. Non-browser API clients
- * (no Origin header) are allowed because session cookies are SameSite=Lax and
- * agent endpoints use bearer keys instead of cookies.
+ * requests must be same-origin with the host they reached. Non-browser API
+ * clients (no Origin header) are allowed because session cookies are
+ * SameSite=Lax and agent endpoints use bearer keys instead of cookies.
  */
 export function requireSameOrigin(request: NextRequest): void {
   const method = request.method.toUpperCase();
   if (method === "GET" || method === "HEAD" || method === "OPTIONS") return;
   const origin = request.headers.get("origin");
-  const appOrigin = new URL(getConfig().appUrl).origin;
   if (origin) {
-    if (origin !== appOrigin) {
+    if (!allowedOrigins(request).has(origin)) {
       throw forbidden(
         "ORIGIN_NOT_ALLOWED",
         "This request did not originate from the Kendali application.",
