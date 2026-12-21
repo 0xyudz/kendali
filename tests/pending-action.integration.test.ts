@@ -249,3 +249,79 @@ describe("payment action signer scope", () => {
     expect(page.payments[0].pendingAction?.preparedBy).toBe("OWNER");
   });
 });
+
+describe("single payment read paths", () => {
+  it("attaches the pending action on the owner detail route", async () => {
+    const treasury = await seedTreasury();
+    const payment = await seedPayment({ treasuryId: treasury.id, status: "APPROVED" });
+    const prepared = await env.payment.prepareOwnerPaymentExecution(TEST_OWNER, payment.id);
+
+    const detail = await env.payment.getOwnerPaymentDTO(TEST_OWNER, payment.id);
+    expect(detail.pendingAction?.actionId).toBe(prepared.actionId);
+    expect(detail.pendingAction?.status).toBe("PREPARED");
+    expect(detail.pendingAction?.preparedBy).toBe("OWNER");
+  });
+
+  it("reconciles a confirmed action before returning the owner detail", async () => {
+    const treasury = await seedTreasury();
+    const payment = await seedPayment({ treasuryId: treasury.id, status: "APPROVED" });
+    const prepared = await env.payment.prepareOwnerPaymentExecution(TEST_OWNER, payment.id);
+    await env.prisma.preparedAction.update({
+      where: { id: prepared.actionId },
+      data: { status: "SUBMITTED", txHash: prepared.hash },
+    });
+    mocks.getTransaction.mockResolvedValue({ status: "SUCCESS", ledger: 777 });
+
+    const detail = await env.payment.getOwnerPaymentDTO(TEST_OWNER, payment.id);
+    expect(detail.status).toBe("CONFIRMED");
+    expect(detail.pendingAction).toBeNull();
+    expect(detail.receiptId).toBeTruthy();
+  });
+
+  it("attaches the pending action on the agent list and detail routes", async () => {
+    const treasury = await seedTreasury();
+    const agent = await seedAgent({
+      treasuryId: treasury.id,
+      apiKeyHash: env.agent.hashApiKey(`kd_${randomBytes(32).toString("hex")}`),
+      status: "ACTIVE",
+    });
+    const payment = await seedPayment({
+      treasuryId: treasury.id,
+      agentId: agent.id,
+      source: "AGENT",
+      status: "APPROVED",
+      createdByAddress: agent.stellarAddress,
+    });
+    const prepared = await env.payment.prepareAgentPaymentExecution(agent, treasury, payment.id);
+
+    const detail = await env.payment.getAgentPayment(agent.id, treasury.id, payment.id);
+    expect(detail.pendingAction?.actionId).toBe(prepared.actionId);
+    expect(detail.pendingAction?.preparedBy).toBe("AGENT");
+
+    const list = await env.payment.getAgentPayments(agent.id, treasury.id);
+    expect(list[0].pendingAction?.actionId).toBe(prepared.actionId);
+  });
+
+  it("expires a stale agent proposal instead of returning it as approved", async () => {
+    const treasury = await seedTreasury();
+    const agent = await seedAgent({
+      treasuryId: treasury.id,
+      apiKeyHash: env.agent.hashApiKey(`kd_${randomBytes(32).toString("hex")}`),
+      status: "ACTIVE",
+    });
+    const payment = await seedPayment({
+      treasuryId: treasury.id,
+      agentId: agent.id,
+      source: "AGENT",
+      status: "APPROVED",
+      createdByAddress: agent.stellarAddress,
+    });
+    await env.prisma.payment.update({
+      where: { id: payment.id },
+      data: { expiresAt: new Date(Date.now() - 1_000) },
+    });
+
+    const detail = await env.payment.getAgentPayment(agent.id, treasury.id, payment.id);
+    expect(detail.status).toBe("EXPIRED");
+  });
+});

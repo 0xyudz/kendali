@@ -170,27 +170,7 @@ export async function getPaymentsPageData(ownerAddress: string): Promise<Payment
   // action is reconciled against the network so a reload after a lost response
   // shows the real outcome instead of a proposal stuck in "pending".
   const payments = await Promise.all(
-    rows.map(async (row) => {
-      if (row.status !== "PENDING_APPROVAL" && row.status !== "APPROVED" && row.status !== "SUBMITTED") {
-        return toPaymentDTO(row);
-      }
-      try {
-        const active = await findActivePaymentAction(treasury.id, row.id);
-        if (!active) return toPaymentDTO(row);
-        const reconciled = await reconcileAction(active);
-        const pendingAction = pendingActionDTO(reconciled);
-        if (!pendingAction) {
-          const refreshed = await prisma.payment.findUnique({
-            where: { id: row.id },
-            include: { agent: { select: { name: true } }, receipt: { select: { id: true } } },
-          });
-          return refreshed ? toPaymentDTO(refreshed) : toPaymentDTO(row);
-        }
-        return toPaymentDTO({ ...row, pendingAction });
-      } catch {
-        return toPaymentDTO(row);
-      }
-    }),
+    rows.map((row) => withPendingAction(row, treasury.id)),
   );
 
   return {
@@ -199,6 +179,42 @@ export async function getPaymentsPageData(ownerAddress: string): Promise<Payment
     chainError,
     balanceStroops: chain?.balanceStroops ?? null,
   };
+}
+
+/**
+ * Attaches the in-flight PAY action (if any) to a payment row, reconciling it
+ * against the network first. When reconciliation moves the payment to a
+ * terminal status, the refreshed row is returned so the caller never reports a
+ * stale "pending" state. Failures degrade to the stored row: a page must still
+ * render when RPC is unreachable.
+ */
+async function withPendingAction(
+  row: PaymentWithRelations,
+  treasuryId: string,
+): Promise<PaymentDTO> {
+  if (
+    row.status !== "PENDING_APPROVAL" &&
+    row.status !== "APPROVED" &&
+    row.status !== "SUBMITTED"
+  ) {
+    return toPaymentDTO(row);
+  }
+  try {
+    const active = await findActivePaymentAction(treasuryId, row.id);
+    if (!active) return toPaymentDTO(row);
+    const reconciled = await reconcileAction(active);
+    const pendingAction = pendingActionDTO(reconciled);
+    if (!pendingAction) {
+      const refreshed = await prisma.payment.findUnique({
+        where: { id: row.id },
+        include: { agent: { select: { name: true } }, receipt: { select: { id: true } } },
+      });
+      return refreshed ? toPaymentDTO(refreshed) : toPaymentDTO(row);
+    }
+    return toPaymentDTO({ ...row, pendingAction });
+  } catch {
+    return toPaymentDTO(row);
+  }
 }
 
 function validatePaymentFields(input: {
@@ -855,7 +871,7 @@ export async function getOwnerPaymentDTO(
   if (!row) {
     throw notFound("PAYMENT_NOT_FOUND", "This payment was not found.");
   }
-  return toPaymentDTO(row);
+  return withPendingAction(row, treasury.id);
 }
 
 export async function rejectPayment(
@@ -946,7 +962,7 @@ export async function getAgentPayments(
     take: 100,
     include: { agent: { select: { name: true } }, receipt: { select: { id: true } } },
   });
-  return rows.map(toPaymentDTO);
+  return Promise.all(rows.map((row) => withPendingAction(row, treasuryId)));
 }
 
 export async function getAgentPayment(
@@ -962,10 +978,7 @@ export async function getAgentPayment(
     throw notFound("PAYMENT_NOT_FOUND", "This payment proposal was not found for this agent.");
   }
   const fresh = await expireIfNeeded(row);
-  if (fresh.status !== row.status) {
-    return getAgentPayment(agentId, treasuryId, paymentId);
-  }
-  return toPaymentDTO(row);
+  return withPendingAction({ ...row, status: fresh.status }, treasuryId);
 }
 
 export async function buildAgentProfile(agent: Agent): Promise<AgentProfileDTO> {
