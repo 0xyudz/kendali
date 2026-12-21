@@ -52,7 +52,6 @@ export const paymentCreateSchema = z.object({
   description: z.string().trim().min(1).max(140),
   invoiceReference: z.string().trim().max(120).nullable().optional(),
   idempotencyKey: z.string().trim().max(100).nullable().optional(),
-  source: z.enum(["OWNER", "AI"]).default("OWNER"),
 });
 
 export const paymentPreviewSchema = z.object({

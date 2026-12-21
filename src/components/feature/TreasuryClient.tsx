@@ -3,6 +3,7 @@
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
+  Clock,
   History,
   Landmark,
   Pause,
@@ -155,6 +156,24 @@ export function TreasuryClient({ initial, config, address }: TreasuryClientProps
           target
             ? "Payments are paused. The contract will reject policy-checked payments until you resume."
             : "Payments are resumed. The on-chain policy is active again.",
+        );
+        await refresh();
+      }
+    } catch (error) {
+      flow.fail(errorMessage(error));
+    }
+  }
+
+  async function handleRenewState() {
+    flow.clear();
+    try {
+      const action = await apiFetch<PreparedActionDTO>("/api/treasury/renew", { method: "POST" });
+      const result = await flow.run(action);
+      if (result?.status === "CONFIRMED") {
+        flow.succeed(
+          data.ttl?.archived
+            ? "Treasury state restored on-chain. The contract is usable again."
+            : "Treasury contract state renewed on-chain.",
         );
         await refresh();
       }
@@ -405,6 +424,78 @@ export function TreasuryClient({ initial, config, address }: TreasuryClientProps
           )}
         </Card>
       </div>
+
+      <Card padding="lg">
+        <CardHeader
+          icon={<Clock className="h-5 w-5" />}
+          title="Contract state lifetime"
+          description="Soroban archives contract state when its time-to-live runs out. Renewing keeps the treasury usable."
+          action={
+            <Button
+              variant="tertiary"
+              size="sm"
+              onClick={handleRenewState}
+              loading={flow.busy}
+              disabled={!data.ttl}
+            >
+              <Clock className="h-4 w-4" aria-hidden="true" />
+              {data.ttl?.archived ? "Restore state" : "Renew state"}
+            </Button>
+          }
+        />
+        {data.ttlError ? (
+          <Alert tone="warning" title="Could not read the contract lifetime" className="mt-5">
+            {data.ttlError}
+          </Alert>
+        ) : data.ttl ? (
+          <div className="mt-6 space-y-4">
+            {data.ttl.archived ? (
+              <Alert tone="error" title="Treasury state is archived">
+                The network archived this contract&apos;s state because its time-to-live ran out. Restore it to
+                make the treasury usable again.
+              </Alert>
+            ) : data.ttl.needsRenewal ? (
+              <Alert tone="warning" title="State renewal recommended">
+                The contract state expires soon. Renew it now to avoid the network archiving your treasury.
+              </Alert>
+            ) : null}
+            <div className="grid grid-cols-2 gap-x-4 gap-y-5 sm:grid-cols-3">
+              <Stat
+                label="State expires in"
+                value={
+                  data.ttl.archived
+                    ? "Archived"
+                    : data.ttl.remainingDays === null
+                      ? "—"
+                      : `${data.ttl.remainingDays} ${data.ttl.remainingDays === 1 ? "day" : "days"}`
+                }
+                hint={
+                  data.ttl.remainingLedgers !== null
+                    ? `${data.ttl.remainingLedgers.toLocaleString("en-US")} ledgers left`
+                    : undefined
+                }
+              />
+              <Stat
+                label="Live until ledger"
+                value={data.ttl.liveUntilLedgerSeq ? data.ttl.liveUntilLedgerSeq.toLocaleString("en-US") : "—"}
+              />
+              <Stat
+                label="Latest ledger"
+                value={data.ttl.latestLedger.toLocaleString("en-US")}
+                hint={`Read ${formatDateTime(data.ttl.fetchedAt)}`}
+              />
+            </div>
+            <p className="text-sm leading-5 text-body">
+              Renewing calls the treasury&apos;s permissionless keeper entrypoint. It moves no funds and changes
+              no policy; your wallet only signs to pay the network fee.
+            </p>
+          </div>
+        ) : (
+          <p className="mt-4 text-sm leading-5 text-body">
+            Contract lifetime is unavailable right now. Use Refresh to read it from the Stellar network.
+          </p>
+        )}
+      </Card>
 
       <Card padding="lg">
         <CardHeader

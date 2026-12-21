@@ -1,5 +1,6 @@
 import { BadgeCheck, ShieldCheck } from "lucide-react";
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Badge } from "@/components/ui/Badge";
@@ -8,6 +9,8 @@ import { CopyButton } from "@/components/ui/CopyButton";
 import { ExplorerLink } from "@/components/ui/Misc";
 import { formatAmount, formatBpsPercent, formatDateTime, shortenAddress } from "@/lib/format";
 import { receiptKindLabel } from "@/lib/status";
+import { AppError, clientIpFromHeaderValues } from "@/server/http";
+import { enforceRateLimit } from "@/server/rate-limit";
 import { getPublicReceipt } from "@/server/services/receipt-service";
 
 export const dynamic = "force-dynamic";
@@ -37,6 +40,48 @@ export default async function PublicReceiptPage({
   params: Promise<{ token: string }>;
 }) {
   const { token } = await params;
+
+  // The public receipt route is unauthenticated, so every hit is rate limited
+  // by client address to keep scraping and brute-force attempts off the DB.
+  const requestHeaders = await headers();
+  try {
+    await enforceRateLimit(
+      `public-receipt:ip:${clientIpFromHeaderValues(
+        requestHeaders.get("x-forwarded-for"),
+        requestHeaders.get("x-real-ip"),
+      )}`,
+      60,
+      60_000,
+    );
+  } catch (error) {
+    if (error instanceof AppError && error.code === "RATE_LIMITED") {
+      return (
+        <div className="min-h-screen bg-canvas-soft">
+          <header className="border-b border-ink/10 bg-canvas">
+            <div className="mx-auto flex max-w-3xl items-center justify-between gap-4 px-6 py-4">
+              <Link href="/" aria-label="Kendali home">
+                <Wordmark />
+              </Link>
+              <Badge tone="outline">Public receipt</Badge>
+            </div>
+          </header>
+          <main className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-6 sm:py-12">
+            <Card padding="lg">
+              <h1 className="font-display text-2xl font-semibold leading-8 tracking-[-0.02em] text-ink">
+                Too many requests
+              </h1>
+              <p className="mt-2 text-sm leading-5 text-body">
+                This receipt link has been opened too many times in a short period. Wait a minute and reload the
+                page.
+              </p>
+            </Card>
+          </main>
+        </div>
+      );
+    }
+    throw error;
+  }
+
   const receipt = await getPublicReceipt(token);
   if (!receipt) notFound();
 

@@ -1,5 +1,6 @@
 import type { Account } from "@stellar/stellar-sdk";
 import type { AllocationRuleDTO, ChainStateDTO, PolicyDTO } from "@/lib/dto";
+import { AppError } from "../http";
 import { getRpcAccount, simulateViewWithAccount } from "./client";
 import {
   asBigInt,
@@ -159,6 +160,42 @@ export async function getTreasuryFromFactory(
   const native = decodeScVal(retval);
   if (native === null || native === undefined) return null;
   return asString(native, "treasury address");
+}
+
+/**
+ * Looks up the treasury deployed for an owner through the factory.
+ *
+ * Factories deployed before the one-treasury-per-owner rule do not expose
+ * `get_treasury_for_owner`; calling it there fails with `MissingValue`. That is
+ * an expected version skew, not an outage, so it resolves to `null` and callers
+ * fall back to the salt lookup.
+ */
+export async function getTreasuryForOwner(
+  account: Account,
+  factoryContractId: string,
+  ownerAddress: string,
+): Promise<string | null> {
+  try {
+    const { retval } = await simulateViewWithAccount(
+      account,
+      factoryContractId,
+      "get_treasury_for_owner",
+      [scAddress(ownerAddress)],
+      "factory",
+    );
+    const native = decodeScVal(retval);
+    if (native === null || native === undefined) return null;
+    return asString(native, "treasury address");
+  } catch (error) {
+    if (error instanceof AppError) {
+      const details = error.details as { raw?: string } | undefined;
+      const raw = details?.raw ?? error.message;
+      if (/MissingValue|MissingValue|missing value/i.test(raw)) {
+        return null;
+      }
+    }
+    throw error;
+  }
 }
 
 export interface TreasuryRef {

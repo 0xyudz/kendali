@@ -278,6 +278,24 @@ export async function prepareAllocationExecution(
 ): Promise<{ action: PreparedActionDTO; run: AllocationRunDTO }> {
   const treasury = await requireTreasury(ownerAddress);
   const total = parsePositiveStroops(totalAmountInput);
+
+  // One allocation execution at a time per treasury. An in-flight action may
+  // already be broadcasting, and starting a second run would double-allocate.
+  const inFlight = await prisma.preparedAction.findFirst({
+    where: {
+      treasuryId: treasury.id,
+      kind: "EXECUTE_ALLOCATION",
+      status: { in: ["PREPARED", "SUBMITTING", "SUBMITTED"] },
+      expiresAt: { gt: new Date() },
+    },
+  });
+  if (inFlight) {
+    throw conflict(
+      "ALLOCATION_IN_PROGRESS",
+      "An allocation execution is already waiting for a signature or ledger confirmation. Complete it, or wait for it to expire.",
+    );
+  }
+
   const { rules, balance } = await readRulesAndBalance(treasury);
   if (rules.length === 0) {
     throw unprocessable(
@@ -322,6 +340,7 @@ export async function prepareAllocationExecution(
       ownerAddress,
       treasuryId: treasury.id,
       agentId: null,
+      activeKey: `allocation:${treasury.id}`,
       signerAddress: ownerAddress,
       contractId: treasury.contractId,
       method: "execute_allocation",

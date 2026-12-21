@@ -123,6 +123,8 @@ export function describeActivityType(type: string): string {
       return "Allocation rules cleared";
     case "ALLOCATION_EXECUTED":
       return "Allocation executed";
+    case "STATE_RENEWED":
+      return "Contract state renewed";
     default:
       return humanizeStatus(type);
   }

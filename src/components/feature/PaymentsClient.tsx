@@ -23,6 +23,7 @@ import { ExplorerLink, PageHeader } from "@/components/ui/Misc";
 import { Modal } from "@/components/ui/Modal";
 import { apiFetch, ApiError, errorMessage } from "@/lib/api";
 import type {
+  ActionResultDTO,
   PaymentDTO,
   PaymentsPageData,
   PolicyPreviewDTO,
@@ -162,7 +163,6 @@ export function PaymentsClient({ initial, address, assetCode }: PaymentsClientPr
           description: description.trim(),
           invoiceReference: invoiceReference.trim() || null,
           idempotencyKey: key,
-          source: "OWNER",
         },
       });
       const payment = response.payment;
@@ -192,6 +192,43 @@ export function PaymentsClient({ initial, address, assetCode }: PaymentsClientPr
     setNotice(null);
     setActivePaymentId(payment.id);
     try {
+      // Resume an action that was already prepared or submitted instead of
+      // preparing a second transaction for the same payment.
+      if (payment.pendingAction) {
+        const pending = payment.pendingAction;
+        if (pending.status === "PREPARED") {
+          const resumed: PreparedActionDTO = {
+            actionId: pending.actionId,
+            kind: "PAY",
+            hash: pending.hash,
+            xdr: pending.xdr,
+            expiresAt: pending.expiresAt,
+            networkPassphrase: pending.networkPassphrase,
+          };
+          const resumedResult = await flow.run(resumed);
+          if (resumedResult?.status === "CONFIRMED") {
+            flow.succeed(
+              `Payment of ${formatAmount(payment.amountStroops)} ${payment.assetCode} to ${shortenAddress(payment.recipient)} confirmed on-chain.`,
+            );
+          }
+          return;
+        }
+        // SUBMITTING / SUBMITTED: reconcile against the network.
+        const reconciled = await apiFetch<ActionResultDTO>(`/api/actions/${pending.actionId}`);
+        if (reconciled.status === "CONFIRMED") {
+          flow.succeed(
+            `Payment of ${formatAmount(payment.amountStroops)} ${payment.assetCode} to ${shortenAddress(payment.recipient)} confirmed on-chain.`,
+          );
+        } else if (reconciled.status === "FAILED" || reconciled.status === "EXPIRED") {
+          flow.fail(reconciled.error ?? "The submitted transaction did not succeed.");
+        } else {
+          setNotice(
+            "The submitted transaction is still waiting for ledger confirmation. Check again in a moment.",
+          );
+        }
+        return;
+      }
+
       const action = await apiFetch<PreparedActionDTO>(`/api/payments/${payment.id}/prepare`, {
         method: "POST",
       });
@@ -206,9 +243,37 @@ export function PaymentsClient({ initial, address, assetCode }: PaymentsClientPr
         setNotice(
           "A transaction for this payment has already been submitted and is awaiting ledger confirmation. Refresh in a moment to see the final status.",
         );
+      } else if (error instanceof ApiError && error.code === "PAYMENT_ACTION_SETTLED") {
+        setNotice(error.message);
       } else {
         flow.fail(errorMessage(error));
       }
+    } finally {
+      setActivePaymentId(null);
+      await refresh();
+    }
+  }
+
+  async function handleReconcile(payment: PaymentDTO) {
+    if (!payment.pendingAction) return;
+    flow.clear();
+    setNotice(null);
+    setActivePaymentId(payment.id);
+    try {
+      const reconciled = await apiFetch<ActionResultDTO>(
+        `/api/actions/${payment.pendingAction.actionId}`,
+      );
+      if (reconciled.status === "CONFIRMED") {
+        setNotice(
+          `Payment of ${formatAmount(payment.amountStroops)} ${payment.assetCode} confirmed on-chain.`,
+        );
+      } else if (reconciled.status === "FAILED" || reconciled.status === "EXPIRED") {
+        setNotice(reconciled.error ?? "The submitted transaction did not succeed.");
+      } else {
+        setNotice("Still waiting for ledger confirmation. Check again in a moment.");
+      }
+    } catch (error) {
+      setRefreshError(errorMessage(error));
     } finally {
       setActivePaymentId(null);
       await refresh();
@@ -499,6 +564,8 @@ export function PaymentsClient({ initial, address, assetCode }: PaymentsClientPr
           <ul className="mt-5 space-y-4">
             {visiblePayments.map((payment) => {
               const actionable = payment.status === "PENDING_APPROVAL" || payment.status === "APPROVED";
+              const pending = payment.pendingAction;
+              const inFlight = pending?.status === "SUBMITTING" || pending?.status === "SUBMITTED";
               const snapshot = payment.policySnapshot;
               const agentViolations = snapshot?.agentViolations ?? [];
               const busy = flow.busy && activePaymentId === payment.id;
@@ -551,6 +618,13 @@ export function PaymentsClient({ initial, address, assetCode }: PaymentsClientPr
                       {payment.failureReason ? (
                         <p className="text-sm leading-5 text-negative-darkest">{payment.failureReason}</p>
                       ) : null}
+                      {pending ? (
+                        <p className="text-sm leading-5 text-body">
+                          {inFlight
+                            ? `Transaction ${pending.hash.slice(0, 12)}… submitted — waiting for ledger confirmation.`
+                            : `A prepared transaction is waiting for your signature (expires ${formatDateTime(pending.expiresAt)}).`}
+                        </p>
+                      ) : null}
                       {actionable && payment.expiresAt ? (
                         <p className="text-xs leading-4 text-body">Proposal expires {formatDateTime(payment.expiresAt)}.</p>
                       ) : null}
@@ -569,7 +643,43 @@ export function PaymentsClient({ initial, address, assetCode }: PaymentsClientPr
                       </div>
                     </div>
 
-                    {actionable ? (
+                    {inFlight || pending ? (
+                      <div className="flex shrink-0 flex-wrap gap-2 lg:flex-col">
+                        {inFlight ? (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => handleReconcile(payment)}
+                            loading={busy}
+                            disabled={flow.busy || rejecting}
+                          >
+                            {!busy ? <RefreshCw className="h-4 w-4" aria-hidden="true" /> : null}
+                            Reconcile
+                          </Button>
+                        ) : actionable ? (
+                          <Button
+                            size="sm"
+                            onClick={() => handleExecute(payment)}
+                            loading={busy}
+                            disabled={flow.busy || rejecting}
+                          >
+                            {!busy ? <CheckCircle2 className="h-4 w-4" aria-hidden="true" /> : null}
+                            Resume signing
+                          </Button>
+                        ) : null}
+                        {actionable ? (
+                          <Button
+                            variant="tertiary"
+                            size="sm"
+                            onClick={() => openReject(payment)}
+                            disabled={flow.busy || rejecting || inFlight}
+                          >
+                            <XCircle className="h-4 w-4" aria-hidden="true" />
+                            Reject
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : actionable ? (
                       <div className="flex shrink-0 flex-wrap gap-2 lg:flex-col">
                         <Button
                           size="sm"

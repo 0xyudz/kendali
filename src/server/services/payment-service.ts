@@ -19,6 +19,7 @@ import type {
   PaymentDTO,
   PaymentPolicySnapshotDTO,
   PaymentsPageData,
+  PendingPaymentActionDTO,
   PolicyDTO,
   PolicyPreviewDTO,
   PolicyViolationDTO,
@@ -34,12 +35,14 @@ import {
   type OnchainAgent,
   type OnchainPolicy,
 } from "../stellar/reads";
+import { networkPassphrase } from "../stellar/client";
 import { scAddress, scBytesHex, scI128, scString } from "../stellar/encoding";
 import {
   markExpired,
   parsePayload,
   prepareAction,
   preparedActionToDTO,
+  reconcileAction,
   type PayPayload,
 } from "./action-service";
 import { readChainStateSafe, requireTreasury, toTreasuryDTO } from "./treasury-service";
@@ -50,6 +53,8 @@ const PAYMENT_TTL_MS = 24 * 60 * 60 * 1000;
 export type PaymentWithRelations = Payment & {
   agent?: { name: string } | null;
   receipt?: { id: string } | null;
+  /** Active PAY action for this payment, resolved by the caller when needed. */
+  pendingAction?: PendingPaymentActionDTO | null;
 };
 
 export function snapshotFromChain(
@@ -121,6 +126,7 @@ export function toPaymentDTO(row: PaymentWithRelations): PaymentDTO {
     explorerUrl: row.txHash ? explorerTxUrl(row.txHash) : null,
     receiptId: row.receipt?.id ?? null,
     policySnapshot: parseSnapshot(row.policySnapshot),
+    pendingAction: row.pendingAction ?? null,
   };
 }
 
@@ -160,8 +166,35 @@ export async function getPaymentsPageData(ownerAddress: string): Promise<Payment
     }),
   ]);
 
+  // Resolve in-flight PAY actions for the proposals on this page. A SUBMITTED
+  // action is reconciled against the network so a reload after a lost response
+  // shows the real outcome instead of a proposal stuck in "pending".
+  const payments = await Promise.all(
+    rows.map(async (row) => {
+      if (row.status !== "PENDING_APPROVAL" && row.status !== "APPROVED" && row.status !== "SUBMITTED") {
+        return toPaymentDTO(row);
+      }
+      try {
+        const active = await findActivePaymentAction(treasury.id, row.id);
+        if (!active) return toPaymentDTO(row);
+        const reconciled = await reconcileAction(active);
+        const pendingAction = pendingActionDTO(reconciled);
+        if (!pendingAction) {
+          const refreshed = await prisma.payment.findUnique({
+            where: { id: row.id },
+            include: { agent: { select: { name: true } }, receipt: { select: { id: true } } },
+          });
+          return refreshed ? toPaymentDTO(refreshed) : toPaymentDTO(row);
+        }
+        return toPaymentDTO({ ...row, pendingAction });
+      } catch {
+        return toPaymentDTO(row);
+      }
+    }),
+  );
+
   return {
-    payments: rows.map(toPaymentDTO),
+    payments,
     policy: chain?.policy ?? null,
     chainError,
     balanceStroops: chain?.balanceStroops ?? null,
@@ -271,16 +304,21 @@ export interface CreateOwnerPaymentInput {
   description: string;
   invoiceReference?: string | null;
   idempotencyKey?: string | null;
-  source?: "OWNER" | "AI";
 }
 
-export async function createOwnerPayment(
+/**
+ * Source is never taken from the request body. It is chosen by which server
+ * entrypoint handled the proposal: the manual form or the AI assistant.
+ */
+type ProposalSource = "OWNER" | "AI";
+
+async function createProposal(
   ownerAddress: string,
   input: CreateOwnerPaymentInput,
+  source: ProposalSource,
 ): Promise<{ payment: PaymentDTO; idempotent: boolean }> {
   const treasury = await requireTreasury(ownerAddress);
   const fields = validatePaymentFields(input);
-  const source = input.source === "AI" ? PAYMENT_SOURCE.AI : PAYMENT_SOURCE.OWNER;
   const scopedKey = scopedIdempotencyKey(treasury.id, input.idempotencyKey);
 
   const existing = await findByIdempotencyKey(scopedKey);
@@ -315,7 +353,6 @@ export async function createOwnerPayment(
     source === PAYMENT_SOURCE.AI || evaluation.requiresOwnerApproval
       ? PAYMENT_STATUS.PENDING_APPROVAL
       : PAYMENT_STATUS.APPROVED;
-
   const snapshotDTO: PaymentPolicySnapshotDTO = {
     policy: policyDTO,
     allowed: evaluation.allowed,
@@ -348,6 +385,29 @@ export async function createOwnerPayment(
   });
 
   return { payment: toPaymentDTO(payment), idempotent: false };
+}
+
+/**
+ * Creates a proposal from the manual payment form. The proposal is recorded as
+ * owner-sourced; below the approval threshold it is approved immediately.
+ */
+export async function createOwnerPayment(
+  ownerAddress: string,
+  input: CreateOwnerPaymentInput,
+): Promise<{ payment: PaymentDTO; idempotent: boolean }> {
+  return createProposal(ownerAddress, input, "OWNER");
+}
+
+/**
+ * Creates a proposal that originated from an AI invoice extraction. It always
+ * starts as PENDING_APPROVAL regardless of the amount, because AI output is
+ * untrusted and must never self-approve.
+ */
+export async function createAssistantPayment(
+  ownerAddress: string,
+  input: CreateOwnerPaymentInput,
+): Promise<{ payment: PaymentDTO; idempotent: boolean }> {
+  return createProposal(ownerAddress, input, "AI");
 }
 
 function evaluateAgentForProposal(
@@ -505,18 +565,37 @@ export async function findActivePaymentAction(
   treasuryId: string,
   paymentId: string,
 ): Promise<PreparedAction | null> {
-  const actions = await prisma.preparedAction.findMany({
+  const active = await prisma.preparedAction.findFirst({
     where: {
       treasuryId,
+      paymentId,
       kind: "PAY",
       status: { in: ["PREPARED", "SUBMITTING", "SUBMITTED"] },
     },
     orderBy: { createdAt: "desc" },
   });
-  for (const action of actions) {
+  if (active) return active;
+  // Legacy rows created before `paymentId` was stored on the action.
+  const legacy = await prisma.preparedAction.findMany({
+    where: {
+      treasuryId,
+      paymentId: null,
+      kind: "PAY",
+      status: { in: ["PREPARED", "SUBMITTING", "SUBMITTED"] },
+    },
+    orderBy: { createdAt: "desc" },
+    take: 25,
+  });
+  for (const action of legacy) {
     try {
       const payload = parsePayload<PayPayload>(action);
-      if (payload.paymentId === paymentId) return action;
+      if (payload.paymentId === paymentId) {
+        await prisma.preparedAction.update({
+          where: { id: action.id },
+          data: { paymentId },
+        });
+        return action;
+      }
     } catch {
       // ignore malformed historical payloads
     }
@@ -524,24 +603,61 @@ export async function findActivePaymentAction(
   return null;
 }
 
+export function pendingActionDTO(action: PreparedAction): PendingPaymentActionDTO | null {
+  if (
+    action.status !== "PREPARED" &&
+    action.status !== "SUBMITTING" &&
+    action.status !== "SUBMITTED"
+  ) {
+    return null;
+  }
+  return {
+    actionId: action.id,
+    hash: action.hash,
+    xdr: action.xdr,
+    status: action.status,
+    expiresAt: action.expiresAt.toISOString(),
+    networkPassphrase: networkPassphrase(),
+  };
+}
+
+/**
+ * Resolves the action currently blocking or resuming a payment. A PREPARED
+ * action is returned for signing; a SUBMITTING/SUBMITTED action is reconciled
+ * against the network first so a confirmed payment is never reported as
+ * "pending" forever.
+ */
 async function resolveActiveActionForPayment(
   treasuryId: string,
   paymentId: string,
   summary: string,
-): Promise<PreparedActionDTO | null> {
+): Promise<{ action: PreparedActionDTO | null; reconciled: PreparedAction | null }> {
   const active = await findActivePaymentAction(treasuryId, paymentId);
-  if (!active) return null;
-  if (active.status === "PREPARED") {
-    if (active.expiresAt.getTime() <= Date.now()) {
-      await markExpired(active);
-      return null;
-    }
-    return preparedActionToDTO(active, summary);
+  if (!active) return { action: null, reconciled: null };
+
+  const reconciled = await reconcileAction(active);
+  if (reconciled.status === "CONFIRMED" || reconciled.status === "FAILED") {
+    throw conflict(
+      "PAYMENT_ACTION_SETTLED",
+      reconciled.status === "CONFIRMED"
+        ? "A transaction for this payment was already confirmed on-chain. Refresh to see its final status."
+        : `The previous execution attempt failed: ${reconciled.error ?? "unknown error"}. Refresh and try again.`,
+    );
   }
-  throw conflict(
-    "PAYMENT_EXECUTION_PENDING",
-    "A transaction for this payment has already been submitted and is waiting for ledger confirmation.",
-  );
+  if (reconciled.status === "SUBMITTING" || reconciled.status === "SUBMITTED") {
+    throw conflict(
+      "PAYMENT_EXECUTION_PENDING",
+      "A transaction for this payment has already been submitted and is waiting for ledger confirmation. Refresh in a moment or use Reconcile.",
+    );
+  }
+  if (reconciled.status === "PREPARED") {
+    if (reconciled.expiresAt.getTime() <= Date.now()) {
+      await markExpired(reconciled);
+      return { action: null, reconciled: null };
+    }
+    return { action: preparedActionToDTO(reconciled, summary), reconciled };
+  }
+  return { action: null, reconciled: null };
 }
 
 export async function prepareOwnerPaymentExecution(
@@ -571,7 +687,7 @@ export async function prepareOwnerPaymentExecution(
 
   const summary = `Pay ${payment.amount} ${payment.assetCode} to ${payment.recipient.slice(0, 6)}…${payment.recipient.slice(-4)}`;
   const existing = await resolveActiveActionForPayment(treasury.id, payment.id, summary);
-  if (existing) return existing;
+  if (existing.action) return existing.action;
 
   const state = await readPolicyState({
     contractId: treasury.contractId,
@@ -604,6 +720,8 @@ export async function prepareOwnerPaymentExecution(
     ownerAddress,
     treasuryId: treasury.id,
     agentId: null,
+    paymentId: payment.id,
+    activeKey: `payment:${payment.id}`,
     signerAddress: ownerAddress,
     contractId: treasury.contractId,
     method: "pay",
@@ -647,7 +765,7 @@ export async function prepareAgentPaymentExecution(
 
   const summary = `Agent ${agent.name}: pay ${payment.amount} ${payment.assetCode}`;
   const existing = await resolveActiveActionForPayment(treasury.id, payment.id, summary);
-  if (existing) return existing;
+  if (existing.action) return existing.action;
 
   const [state, agentState] = await Promise.all([
     readPolicyState({
@@ -699,6 +817,8 @@ export async function prepareAgentPaymentExecution(
     ownerAddress: treasury.ownerAddress,
     treasuryId: treasury.id,
     agentId: agent.id,
+    paymentId: payment.id,
+    activeKey: `payment:${payment.id}`,
     signerAddress: agent.stellarAddress,
     contractId: treasury.contractId,
     method: "pay",
@@ -750,6 +870,27 @@ export async function rejectPayment(
       `This payment is ${payment.status.toLowerCase().replace(/_/g, " ")} and can no longer be rejected.`,
     );
   }
+
+  // A transaction that is already broadcasting cannot be cancelled locally: the
+  // chain decides. Refuse the rejection instead of leaving a REJECTED row that
+  // a confirmed transaction would then contradict.
+  const active = await findActivePaymentAction(treasury.id, payment.id);
+  if (active) {
+    const reconciled = await reconcileAction(active);
+    if (reconciled.status === "SUBMITTING" || reconciled.status === "SUBMITTED") {
+      throw conflict(
+        "PAYMENT_EXECUTION_PENDING",
+        "A transaction for this payment has already been submitted and is waiting for ledger confirmation. It can no longer be rejected.",
+      );
+    }
+    if (reconciled.status === "CONFIRMED") {
+      throw conflict(
+        "PAYMENT_NOT_REJECTABLE",
+        "This payment was already confirmed on-chain and can no longer be rejected.",
+      );
+    }
+  }
+
   const trimmed = reason?.trim();
   const failureReason = trimmed && trimmed.length > 0 ? trimmed.slice(0, 300) : "Rejected by owner";
 
@@ -761,13 +902,21 @@ export async function rejectPayment(
     if (changed.count === 0) {
       throw conflict("PAYMENT_NOT_REJECTABLE", "This payment changed status and can no longer be rejected.");
     }
-    const active = await findActivePaymentAction(treasury.id, payment.id);
-    if (active && active.status === "PREPARED") {
-      await tx.preparedAction.updateMany({
-        where: { id: active.id, status: "PREPARED" },
-        data: { status: "EXPIRED", error: "Payment was rejected by the owner." },
-      });
-    }
+    // Any prepared (not yet submitted) transaction for this payment is
+    // cancelled inside the same transaction and releases its claim.
+    await tx.preparedAction.updateMany({
+      where: {
+        treasuryId: treasury.id,
+        paymentId: payment.id,
+        kind: "PAY",
+        status: "PREPARED",
+      },
+      data: {
+        status: "EXPIRED",
+        activeKey: null,
+        error: "Payment was rejected by the owner.",
+      },
+    });
     return tx.payment.findUniqueOrThrow({
       where: { id: payment.id },
       include: { agent: { select: { name: true } }, receipt: { select: { id: true } } },

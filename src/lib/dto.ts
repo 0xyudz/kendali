@@ -81,6 +81,24 @@ export interface TreasuryPageData {
   recentActivity: ActivityDTO[];
   agentsCount: number;
   activeAgentsCount: number;
+  /** Soroban ledger TTL of the treasury contract instance, read from RPC. */
+  ttl: ContractTtlStateDTO | null;
+  ttlError: string | null;
+}
+
+/**
+ * How long the treasury contract's instance entry stays live on the network.
+ * When it runs out the network archives the entry and every call fails until
+ * it is restored.
+ */
+export interface ContractTtlStateDTO {
+  archived: boolean;
+  liveUntilLedgerSeq: number | null;
+  latestLedger: number;
+  remainingLedgers: number | null;
+  remainingDays: number | null;
+  needsRenewal: boolean;
+  fetchedAt: string;
 }
 
 export interface PolicyViolationDTO {
@@ -120,6 +138,15 @@ export type PaymentStatusDTO =
   | "REJECTED"
   | "EXPIRED";
 
+export interface PendingPaymentActionDTO {
+  actionId: string;
+  hash: string;
+  xdr: string;
+  status: "PREPARED" | "SUBMITTING" | "SUBMITTED";
+  expiresAt: string;
+  networkPassphrase: string;
+}
+
 export interface PaymentDTO {
   id: string;
   recipient: string;
@@ -142,6 +169,12 @@ export interface PaymentDTO {
   explorerUrl: string | null;
   receiptId: string | null;
   policySnapshot: PaymentPolicySnapshotDTO | null;
+  /**
+   * The in-flight prepared/submitted PAY action for this proposal, when one
+   * exists. Lets the UI resume signing or reconcile an action whose result was
+   * not observed (for example after a page reload).
+   */
+  pendingAction: PendingPaymentActionDTO | null;
 }
 
 export interface PaymentsPageData {
@@ -311,7 +344,8 @@ export type ActionKindDTO =
   | "REMOVE_AGENT"
   | "SET_ALLOCATION_RULES"
   | "CLEAR_ALLOCATION_RULES"
-  | "EXECUTE_ALLOCATION";
+  | "EXECUTE_ALLOCATION"
+  | "RENEW_TTL";
 
 export type ActionStatusDTO =
   | "PREPARED"

@@ -201,12 +201,23 @@ export async function verifyReceipt(
     };
   }
 
+  if (status === "FAILED") {
+    // The network is authoritative: persist the failure so the receipt record
+    // cannot keep claiming a confirmed transaction. A receipt is only created
+    // after ledger confirmation, so this is a data-integrity mismatch worth
+    // recording rather than silently discarding.
+    await prisma.receipt.update({
+      where: { id: receipt.id },
+      data: { status: "FAILED", verifiedAt: null },
+    });
+  }
+
   return {
     verified: false,
     status,
     ledger: null,
     source,
-    verifiedAt: receipt.verifiedAt?.toISOString() ?? null,
+    verifiedAt: status === "FAILED" ? null : (receipt.verifiedAt?.toISOString() ?? null),
     message:
       status === "FAILED"
         ? "The network reports this transaction as failed."

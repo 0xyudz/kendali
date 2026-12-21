@@ -55,6 +55,10 @@ const TREASURY_ERRORS: Record<number, { name: string; message: string }> = {
 const FACTORY_ERRORS: Record<number, { name: string; message: string }> = {
   1: { name: "SaltAlreadyUsed", message: "This treasury deployment salt has already been used." },
   2: { name: "InvalidWasmHash", message: "The factory's treasury Wasm hash is invalid." },
+  3: {
+    name: "TreasuryAlreadyExists",
+    message: "A treasury already exists for this account. Only one treasury per owner is allowed.",
+  },
 };
 
 export function contractErrorCode(message: string): number | null {

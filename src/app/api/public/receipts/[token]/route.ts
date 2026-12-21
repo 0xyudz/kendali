@@ -11,7 +11,7 @@ export async function GET(
   { params }: { params: Promise<{ token: string }> },
 ) {
   return handle(async () => {
-    enforceRateLimit(`public-receipt:ip:${clientIp(request)}`, 60, 60_000);
+    await enforceRateLimit(`public-receipt:ip:${clientIp(request)}`, 60, 60_000);
     const { token } = await params;
     const receipt = await getPublicReceipt(token);
     if (!receipt) {

@@ -191,17 +191,19 @@ export function AssistantClient({ config, treasuryAssetCode }: AssistantClientPr
     setCreating(true);
     try {
       const key = idempotencyKey || makeIdempotencyKey();
-      const response = await apiFetch<{ payment: PaymentDTO; idempotent: boolean }>("/api/payments", {
-        method: "POST",
-        body: {
-          recipient: recipient.trim(),
-          amount: amount.trim(),
-          description: description.trim(),
-          invoiceReference: invoiceReference.trim() || null,
-          source: "AI",
-          idempotencyKey: key,
+      const response = await apiFetch<{ payment: PaymentDTO; idempotent: boolean }>(
+        "/api/assistant/payments",
+        {
+          method: "POST",
+          body: {
+            recipient: recipient.trim(),
+            amount: amount.trim(),
+            description: description.trim(),
+            invoiceReference: invoiceReference.trim() || null,
+            idempotencyKey: key,
+          },
         },
-      });
+      );
       setCreated(response);
       setPreview(null);
       setIdempotencyKey(makeIdempotencyKey());

@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   parsePayload: vi.fn(),
   prepareAction: vi.fn(),
   preparedActionToDTO: vi.fn(),
+  reconcileAction: vi.fn(),
 }));
 
 vi.mock("@/server/db", () => ({
@@ -44,9 +45,10 @@ vi.mock("@/server/services/action-service", () => ({
   parsePayload: mocks.parsePayload,
   prepareAction: mocks.prepareAction,
   preparedActionToDTO: mocks.preparedActionToDTO,
+  reconcileAction: mocks.reconcileAction,
 }));
 
-import { createOwnerPayment } from "@/server/services/payment-service";
+import { createAssistantPayment, createOwnerPayment } from "@/server/services/payment-service";
 
 const TOKEN = 10_000_000n;
 const OWNER = StrKey.encodeEd25519PublicKey(Buffer.alloc(32, 11));
@@ -148,12 +150,11 @@ beforeEach(() => {
 
 describe("AI-sourced payment proposals", () => {
   it("always start as PENDING_APPROVAL below the approval threshold and never prepare execution", async () => {
-    const result = await createOwnerPayment(OWNER, {
+    const result = await createAssistantPayment(OWNER, {
       recipient: RECIPIENT,
       amount: "10",
       description: "Landing page design - INV-1042",
       invoiceReference: "INV-1042",
-      source: "AI",
     });
 
     expect(result.idempotent).toBe(false);
@@ -184,7 +185,6 @@ describe("AI-sourced payment proposals", () => {
       recipient: RECIPIENT,
       amount: "10",
       description: "Owner payment",
-      source: "OWNER",
     });
 
     expect(result.payment.status).toBe(PAYMENT_STATUS.APPROVED);
@@ -212,12 +212,11 @@ describe("AI-sourced payment proposals", () => {
 
   it("reject AI proposals above the per-transaction limit before creating any row", async () => {
     const error = await captureAppError(
-      createOwnerPayment(OWNER, {
+      createAssistantPayment(OWNER, {
         recipient: RECIPIENT,
         amount: "150",
         description: "Too large",
-        source: "AI",
-      }),
+        }),
     );
 
     expect(error.status).toBe(422);
@@ -233,12 +232,11 @@ describe("AI-sourced payment proposals", () => {
     );
 
     const error = await captureAppError(
-      createOwnerPayment(OWNER, {
+      createAssistantPayment(OWNER, {
         recipient: RECIPIENT,
         amount: "10",
         description: "Not allowlisted",
-        source: "AI",
-      }),
+        }),
     );
 
     expect(error.status).toBe(422);
@@ -251,24 +249,22 @@ describe("AI-sourced payment proposals", () => {
   it("reject AI proposals when the policy is inactive or the treasury is paused", async () => {
     mocks.readPolicyState.mockResolvedValueOnce(policyReadResult({ active: false }));
     const inactive = await captureAppError(
-      createOwnerPayment(OWNER, {
+      createAssistantPayment(OWNER, {
         recipient: RECIPIENT,
         amount: "10",
         description: "Inactive policy",
-        source: "AI",
-      }),
+        }),
     );
     expect(inactive.code).toBe("PAYMENT_NOT_ALLOWED");
     expect(violationCodes(inactive)).toContain("POLICY_INACTIVE");
 
     mocks.readPolicyState.mockResolvedValueOnce(policyReadResult({}, true));
     const paused = await captureAppError(
-      createOwnerPayment(OWNER, {
+      createAssistantPayment(OWNER, {
         recipient: RECIPIENT,
         amount: "10",
         description: "Paused treasury",
-        source: "AI",
-      }),
+        }),
     );
     expect(paused.code).toBe("PAYMENT_NOT_ALLOWED");
     expect(violationCodes(paused)).toContain("TREASURY_PAUSED");
@@ -281,12 +277,11 @@ describe("AI-sourced payment proposals", () => {
     mocks.readPolicyState.mockResolvedValue(policyReadResult({}, false, 495n * TOKEN));
 
     const error = await captureAppError(
-      createOwnerPayment(OWNER, {
+      createAssistantPayment(OWNER, {
         recipient: RECIPIENT,
         amount: "10",
         description: "Daily limit exceeded",
-        source: "AI",
-      }),
+        }),
     );
 
     expect(error.status).toBe(422);

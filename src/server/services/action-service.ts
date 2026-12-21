@@ -1,5 +1,7 @@
 import type { Prisma, PreparedAction } from "@prisma/client";
+import { Prisma as PrismaNamespace } from "@prisma/client";
 import { xdr } from "@stellar/stellar-sdk";
+import { evaluatePayment } from "@/domain/policy";
 import type {
   ActionKindDTO,
   ActionResultDTO,
@@ -9,7 +11,7 @@ import type {
 } from "@/lib/dto";
 import { explorerTxUrl, getConfig } from "../config";
 import { prisma } from "../db";
-import { AppError, badRequest, notFound } from "../http";
+import { AppError, badRequest, conflict, notFound } from "../http";
 import {
   failureReasonFromResult,
   failureReasonFromSendError,
@@ -20,8 +22,14 @@ import {
   prepareContractCall,
   rpcUnavailable,
   verifySignature,
+  type PreparedContractCall,
 } from "../stellar/client";
-import { getTreasuryFromFactory, readAllocationRules } from "../stellar/reads";
+import {
+  getTreasuryForOwner,
+  getTreasuryFromFactory,
+  readAllocationRules,
+  readPolicyState,
+} from "../stellar/reads";
 import type { ContractKind } from "../stellar/errors";
 
 export type ActionKind = ActionKindDTO;
@@ -101,6 +109,12 @@ export interface ExecuteAllocationPayload {
   distributions: AllocationShareDTO[];
 }
 
+export interface RenewTtlPayload {
+  method: string;
+  restored: boolean;
+  referenceCount: number;
+}
+
 export function contractKindForAction(kind: ActionKind): ContractKind {
   return kind === "CREATE_TREASURY" ? "factory" : "treasury";
 }
@@ -120,31 +134,93 @@ export interface PrepareActionParams {
   args: xdr.ScVal[];
   payload: Record<string, unknown>;
   summary?: string;
+  /** Set for PAY actions so the action can be found by payment without scanning payloads. */
+  paymentId?: string | null;
+  /**
+   * Single-flight claim key (`payment:<id>`, `treasury:<owner>`,
+   * `allocation:<treasuryId>`). The unique index on PreparedAction.activeKey
+   * guarantees only one active action per key even under concurrent requests.
+   * Every terminal transition must clear it.
+   */
+  activeKey?: string | null;
+  /**
+   * Pre-built transaction to persist instead of building one from
+   * `method`/`args`. Used when the transaction is not a plain contract call,
+   * such as a `restoreFootprint` operation.
+   */
+  prepared?: PreparedContractCall;
+}
+
+export function isUniqueConstraintError(error: unknown): boolean {
+  return (
+    error instanceof PrismaNamespace.PrismaClientKnownRequestError && error.code === "P2002"
+  );
+}
+
+/**
+ * Resolves a leftover claim holder before a new action is prepared. A stale
+ * PREPARED action is expired (releasing the claim); an action that is still
+ * in flight keeps the claim and blocks the caller.
+ */
+async function assertClaimAvailable(activeKey: string): Promise<void> {
+  const existing = await prisma.preparedAction.findUnique({ where: { activeKey } });
+  if (!existing) return;
+  const resolved = await reconcileAction(existing);
+  if (
+    resolved.status === "PREPARED" ||
+    resolved.status === "SUBMITTING" ||
+    resolved.status === "SUBMITTED"
+  ) {
+    throw conflict(
+      "ACTION_IN_PROGRESS",
+      "Another transaction for this item is already waiting for a signature or ledger confirmation. Complete it, or wait for it to expire.",
+    );
+  }
 }
 
 export async function prepareAction(params: PrepareActionParams): Promise<PreparedActionDTO> {
-  const prepared = await prepareContractCall({
-    sourceAddress: params.signerAddress,
-    contractId: params.contractId,
-    method: params.method,
-    args: params.args,
-    kind: contractKindForAction(params.kind),
-  });
+  const activeKey = params.activeKey ?? null;
+  if (activeKey) {
+    await assertClaimAvailable(activeKey);
+  }
 
-  const action = await prisma.preparedAction.create({
-    data: {
-      treasuryId: params.treasuryId,
-      ownerAddress: params.ownerAddress,
-      agentId: params.agentId,
-      kind: params.kind,
-      payload: JSON.stringify(params.payload),
-      xdr: prepared.xdr,
-      hash: prepared.hash,
-      network: getConfig().stellar.network,
-      status: "PREPARED",
-      expiresAt: prepared.expiresAt,
-    },
-  });
+  const prepared =
+    params.prepared ??
+    (await prepareContractCall({
+      sourceAddress: params.signerAddress,
+      contractId: params.contractId,
+      method: params.method,
+      args: params.args,
+      kind: contractKindForAction(params.kind),
+    }));
+
+  let action: PreparedAction;
+  try {
+    action = await prisma.preparedAction.create({
+      data: {
+        treasuryId: params.treasuryId,
+        ownerAddress: params.ownerAddress,
+        agentId: params.agentId,
+        kind: params.kind,
+        paymentId: params.paymentId ?? null,
+        activeKey,
+        payload: JSON.stringify(params.payload),
+        xdr: prepared.xdr,
+        hash: prepared.hash,
+        network: getConfig().stellar.network,
+        status: "PREPARED",
+        expiresAt: prepared.expiresAt,
+      },
+    });
+  } catch (error) {
+    if (isUniqueConstraintError(error)) {
+      throw conflict(
+        "ACTION_IN_PROGRESS",
+        "Another transaction for this item was prepared at the same time. Refresh and try again.",
+      );
+    }
+    throw error;
+  }
 
   return {
     actionId: action.id,
@@ -234,7 +310,7 @@ export async function reconcileAction(action: PreparedAction): Promise<PreparedA
   const now = Date.now();
 
   if (action.status === "PREPARED" && action.expiresAt.getTime() <= now) {
-    return markExpired(action);
+    return expirePrepared(action);
   }
 
   if (action.status !== "SUBMITTING" && action.status !== "SUBMITTED") {
@@ -261,7 +337,7 @@ export async function reconcileAction(action: PreparedAction): Promise<PreparedA
   // NOT_FOUND
   const submittedAt = action.submittedAt?.getTime() ?? action.createdAt.getTime();
   if (action.status === "SUBMITTING" && now - submittedAt > 45_000) {
-    const reverted = await prisma.preparedAction.updateMany({
+    await prisma.preparedAction.updateMany({
       where: { id: action.id, status: "SUBMITTING" },
       data: {
         status: "PREPARED",
@@ -270,9 +346,6 @@ export async function reconcileAction(action: PreparedAction): Promise<PreparedA
         error: "The previous submission did not reach the network. Sign and submit again.",
       },
     });
-    if (reverted.count > 0) {
-      return getActionById(action.id);
-    }
     return getActionById(action.id);
   }
   if (action.status === "SUBMITTED" && now > action.expiresAt.getTime() + 30_000) {
@@ -281,23 +354,58 @@ export async function reconcileAction(action: PreparedAction): Promise<PreparedA
   return action;
 }
 
+/**
+ * Expires a PREPARED action, but only after checking the network for its hash.
+ * A transaction can be submitted by another tab or retry path while this row
+ * still reads PREPARED; expiring it blindly would hide a confirmed payment.
+ */
+type RpcTransactionLookup = Awaited<
+  ReturnType<ReturnType<typeof getRpcServer>["getTransaction"]>
+>;
+
+async function expirePrepared(action: PreparedAction): Promise<PreparedAction> {
+  let onchain: RpcTransactionLookup | null = null;
+  try {
+    onchain = await getRpcServer().getTransaction(action.hash);
+  } catch {
+    onchain = null;
+  }
+  if (onchain?.status === "SUCCESS") {
+    return finalizeConfirmed(action, onchain.ledger);
+  }
+  if (onchain?.status === "FAILED") {
+    return finalizeFailed(
+      action,
+      failureReasonFromResult(onchain, contractKindForAction(action.kind as ActionKind)),
+    );
+  }
+  return markExpired(action);
+}
+
 export async function markExpired(action: PreparedAction): Promise<PreparedAction> {
   const changed = await prisma.preparedAction.updateMany({
     where: { id: action.id, status: "PREPARED" },
     data: {
       status: "EXPIRED",
+      activeKey: null,
       error: "The prepared transaction expired before it was signed and submitted.",
     },
   });
-  if (changed.count > 0 && action.kind === "EXECUTE_ALLOCATION") {
-    const payload = parsePayload<ExecuteAllocationPayload>(action);
-    await prisma.allocationRun.updateMany({
-      where: { id: payload.runId, status: { in: ["PENDING", "SUBMITTED"] } },
-      data: {
-        status: "FAILED",
-        failureReason: "The prepared transaction expired before it was signed.",
-      },
-    });
+  if (changed.count > 0) {
+    const kind = action.kind as ActionKind;
+    const payload = parsePayload<Record<string, unknown>>(action);
+    if (kind === "EXECUTE_ALLOCATION") {
+      const run = payload as unknown as ExecuteAllocationPayload;
+      await prisma.allocationRun.updateMany({
+        where: { id: run.runId, status: { in: ["PENDING", "SUBMITTED"] } },
+        data: {
+          status: "FAILED",
+          failureReason: "The prepared transaction expired before it was signed.",
+        },
+      });
+    }
+    // A PAY action that expires leaves the payment proposal untouched: the
+    // owner can prepare a fresh execution while the payment is still open.
   }
   return getActionById(action.id);
 }
@@ -318,11 +426,13 @@ async function finalizeConfirmedWithResult(
   if (kind === "CREATE_TREASURY") {
     const createPayload = payload as unknown as CreateTreasuryPayload;
     const account = await getRpcAccount(action.ownerAddress);
-    const contractId = await getTreasuryFromFactory(
-      account,
-      getConfig().stellar.factoryContractId,
-      createPayload.salt,
-    );
+    const factoryContractId = getConfig().stellar.factoryContractId;
+    let contractId = await getTreasuryFromFactory(account, factoryContractId, createPayload.salt);
+    if (!contractId) {
+      // The new factory also indexes owner -> treasury, which works even if
+      // the salt lookup is unavailable.
+      contractId = await getTreasuryForOwner(account, factoryContractId, action.ownerAddress);
+    }
     if (!contractId) {
       throw new AppError(
         502,
@@ -343,18 +453,37 @@ async function finalizeConfirmedWithResult(
     createContractId = contractId;
   }
 
+  // Only one treasury may exist per owner. The factory enforces this on-chain
+  // for new deployments; this claim also blocks a concurrent second deployment
+  // that was prepared before the first one confirmed.
+  const treasuryClaimKey =
+    kind === "CREATE_TREASURY" ? `treasury:${action.ownerAddress}` : null;
+
   let effectResult: Record<string, unknown> | null = null;
   await prisma.$transaction(async (tx) => {
+    // PREPARED is included because `expirePrepared` checks the network first: a
+    // transaction submitted by another tab or retry path can be confirmed while
+    // this row still reads PREPARED. The guarded update keeps effects one-shot.
     const claimed = await tx.preparedAction.updateMany({
-      where: { id: action.id, status: { in: ["SUBMITTING", "SUBMITTED"] } },
+      where: { id: action.id, status: { in: ["PREPARED", "SUBMITTING", "SUBMITTED"] } },
       data: {
         status: "CONFIRMED",
         confirmedAt: new Date(),
         txHash: action.hash,
+        activeKey: null,
         error: null,
       },
     });
     if (claimed.count === 0) return;
+
+    if (treasuryClaimKey) {
+      // Another action may still hold the owner claim; it will fail to record
+      // its treasury when it confirms (contract rejects the duplicate anyway).
+      await tx.preparedAction.updateMany({
+        where: { activeKey: treasuryClaimKey, id: { not: action.id }, status: "PREPARED" },
+        data: { status: "EXPIRED", activeKey: null, error: "A treasury was already deployed for this owner." },
+      });
+    }
 
     effectResult = await applyConfirmedEffects(
       tx,
@@ -379,9 +508,11 @@ export async function finalizeFailed(
   action: PreparedAction,
   reason: string,
 ): Promise<PreparedAction> {
+  // PREPARED is included for the same reason as in `finalizeConfirmedWithResult`:
+  // the network may report a transaction for a row that is still PREPARED.
   const changed = await prisma.preparedAction.updateMany({
-    where: { id: action.id, status: { in: ["SUBMITTING", "SUBMITTED"] } },
-    data: { status: "FAILED", error: reason },
+    where: { id: action.id, status: { in: ["PREPARED", "SUBMITTING", "SUBMITTED"] } },
+    data: { status: "FAILED", activeKey: null, error: reason },
   });
   if (changed.count > 0) {
     const kind = action.kind as ActionKind;
@@ -581,6 +712,57 @@ async function applyConfirmedEffects(
       const existingReceipt = await tx.receipt.findUnique({ where: { paymentId: payment.id } });
       if (payment.status === "CONFIRMED" && existingReceipt) {
         return { receiptId: existingReceipt.id, paymentId: payment.id };
+      }
+      // A payment rejected or expired locally must never be resurrected by a
+      // transaction that was already in flight. The chain still moved funds, so
+      // the receipt is recorded, but the proposal keeps its terminal status.
+      if (payment.status === "REJECTED" || payment.status === "EXPIRED") {
+        const receipt = await tx.receipt.create({
+          data: {
+            treasuryId: treasury.id,
+            activityId: (
+              await tx.activity.create({
+                data: {
+                  treasuryId: treasury.id,
+                  type: "PAYMENT",
+                  amount: p.amountStroops,
+                  assetCode: treasury.assetCode,
+                  counterparty: p.recipient,
+                  txHash: action.hash,
+                  status: "CONFIRMED",
+                  metadata: JSON.stringify({
+                    paymentId: payment.id,
+                    description: p.description,
+                    source: payment.source,
+                    agentId: payment.agentId,
+                    localStatus: payment.status,
+                  }),
+                },
+              })
+            ).id,
+            paymentId: payment.id,
+            txHash: action.hash,
+            ledger,
+            sender: treasury.contractId,
+            recipient: p.recipient,
+            amount: p.amountStroops,
+            assetCode: treasury.assetCode,
+            memo: p.description,
+            status: "CONFIRMED",
+            metadata: JSON.stringify({
+              kind: "PAYMENT",
+              paymentId: payment.id,
+              source: payment.source,
+              description: p.description,
+              localStatus: payment.status,
+            }),
+          },
+        });
+        await tx.payment.update({
+          where: { id: payment.id },
+          data: { txHash: action.hash, failureReason: payment.failureReason },
+        });
+        return { receiptId: receipt.id, paymentId: payment.id };
       }
       await tx.payment.update({
         where: { id: payment.id },
@@ -890,6 +1072,30 @@ async function applyConfirmedEffects(
       return { receiptId: receipt.id, runId: run.id };
     }
 
+    case "RENEW_TTL": {
+      // Renewing TTL moves no funds and changes no policy, so there is no
+      // payment, receipt or policy snapshot to record. The activity entry keeps
+      // an auditable trail of who paid the network fee to keep the state live.
+      const p = payload as unknown as RenewTtlPayload;
+      const activity = await tx.activity.create({
+        data: {
+          treasuryId: treasury.id,
+          type: "STATE_RENEWED",
+          amount: "0",
+          assetCode: treasury.assetCode,
+          counterparty: action.ownerAddress,
+          txHash: action.hash,
+          status: "CONFIRMED",
+          metadata: JSON.stringify({
+            method: p.method,
+            restored: p.restored,
+            referenceCount: p.referenceCount,
+          }),
+        },
+      });
+      return { activityId: activity.id, restored: p.restored };
+    }
+
     default:
       throw new AppError(500, "UNKNOWN_ACTION", `Unsupported action kind: ${kind}`);
   }
@@ -917,6 +1123,49 @@ async function preSubmitGuard(action: PreparedAction): Promise<PreparedAction | 
         data: { status: "EXPIRED", failureReason: "Payment proposal expired." },
       });
       return finalizeFailedFromPrepared(action, "This payment proposal has expired.");
+    }
+    // Re-check the live on-chain policy right before broadcasting: the policy,
+    // pause flag or daily spend may have changed while the action waited for a
+    // signature. The contract enforces this too; failing early gives a clear
+    // reason and avoids a wasted network fee.
+    const treasury = await prisma.treasury.findUnique({
+      where: { id: action.treasuryId as string },
+    });
+    if (!treasury) {
+      return finalizeFailedFromPrepared(action, "The treasury for this action no longer exists.");
+    }
+    const state = await readPolicyState(treasury);
+    const evaluation = evaluatePayment({
+      policy: {
+        perTxLimit: state.policy.perTxLimit,
+        dailyLimit: state.policy.dailyLimit,
+        approvalThreshold: state.policy.approvalThreshold,
+        startHour: state.policy.startHour,
+        endHour: state.policy.endHour,
+        allowedRecipients: state.policy.allowedRecipients,
+        active: state.policy.active,
+        paused: state.paused,
+        dailySpent: state.dailySpent,
+      },
+      recipient: payment.recipient,
+      amount: BigInt(payment.amount),
+    });
+    if (!evaluation.allowed) {
+      return finalizeFailedFromPrepared(
+        action,
+        evaluation.violations[0]?.message ??
+          "This payment no longer satisfies the on-chain spending policy.",
+      );
+    }
+    // An agent action must still be inside the live on-chain mandate.
+    if (action.agentId) {
+      const agent = await prisma.agent.findUnique({ where: { id: action.agentId } });
+      if (!agent || agent.status !== "ACTIVE") {
+        return finalizeFailedFromPrepared(
+          action,
+          "The agent is no longer active. Ask the owner to reactivate it before executing.",
+        );
+      }
     }
   }
 
@@ -951,7 +1200,7 @@ async function finalizeFailedFromPrepared(action: PreparedAction, reason: string
   await prisma.$transaction(async (tx) => {
     const claimed = await tx.preparedAction.updateMany({
       where: { id: action.id, status: "PREPARED" },
-      data: { status: "FAILED", error: reason, submittedAt: now, txHash: action.hash },
+      data: { status: "FAILED", activeKey: null, error: reason, submittedAt: now, txHash: action.hash },
     });
     if (claimed.count === 0) return;
     const kind = action.kind as ActionKind;
@@ -1001,7 +1250,7 @@ export async function submitAction(
   }
 
   if (action.expiresAt.getTime() <= Date.now()) {
-    action = await markExpired(action);
+    action = await expirePrepared(action);
     return toActionResult(action);
   }
 

@@ -75,7 +75,7 @@ export function AgentsClient({
   const [canExecute, setCanExecute] = useState(true);
   const [registering, setRegistering] = useState(false);
   const [registerError, setRegisterError] = useState<string | null>(null);
-  const [newAgent, setNewAgent] = useState<{ agent: AgentDTO; apiKey: string } | null>(null);
+  const [newAgent, setNewAgent] = useState<{ agent: AgentDTO; apiKey: string; reason: "registered" | "rotated" } | null>(null);
 
   // Edit modal
   const [editTarget, setEditTarget] = useState<AgentDTO | null>(null);
@@ -92,6 +92,11 @@ export function AgentsClient({
   const [revokeTarget, setRevokeTarget] = useState<AgentDTO | null>(null);
   const [revoking, setRevoking] = useState(false);
   const [revokeError, setRevokeError] = useState<string | null>(null);
+
+  // Rotate-key modal
+  const [rotateTarget, setRotateTarget] = useState<AgentDTO | null>(null);
+  const [rotating, setRotating] = useState(false);
+  const [rotateError, setRotateError] = useState<string | null>(null);
 
   const unit = assetCode ?? "USDC";
 
@@ -122,7 +127,7 @@ export function AgentsClient({
           canExecute,
         },
       });
-      setNewAgent(response);
+      setNewAgent({ ...response, reason: "registered" });
       setName("");
       setStellarAddress("");
       setPerTxLimit("");
@@ -242,8 +247,28 @@ export function AgentsClient({
     }
   }
 
+  async function handleRotateKey() {
+    if (!rotateTarget) return;
+    const target = rotateTarget;
+    setRotateError(null);
+    setRotating(true);
+    try {
+      const response = await apiFetch<{ agent: AgentDTO; apiKey: string }>(
+        `/api/agents/${target.id}/rotate-key`,
+        { method: "POST" },
+      );
+      setRotateTarget(null);
+      setNewAgent({ ...response, reason: "rotated" });
+      await refresh();
+    } catch (error) {
+      setRotateError(errorMessage(error));
+    } finally {
+      setRotating(false);
+    }
+  }
+
   const agents = data.agents;
-  const busy = flow.busy || revoking;
+  const busy = flow.busy || revoking || rotating;
 
   return (
     <div className="space-y-6">
@@ -279,20 +304,25 @@ export function AgentsClient({
             </span>
             <div className="min-w-0 flex-1">
               <h2 className="font-display text-xl font-semibold leading-7 tracking-[-0.01em] text-primary">
-                Save the API key for {newAgent.agent.name}
+                {newAgent.reason === "rotated"
+                  ? `New API key for ${newAgent.agent.name}`
+                  : `Save the API key for ${newAgent.agent.name}`}
               </h2>
               <p className="mt-1.5 text-sm leading-5 text-canvas-soft/85">
-                This is the only time the full key is shown. Kendali stores only a SHA-256 hash and cannot recover it.
-                If you lose it, revoke this agent and register a new one.
+                {newAgent.reason === "rotated"
+                  ? "The previous key stopped working immediately. This is the only time the new key is shown — Kendali stores only a SHA-256 hash and cannot recover it."
+                  : "This is the only time the full key is shown. Kendali stores only a SHA-256 hash and cannot recover it. If you lose it, rotate or revoke this agent."}
               </p>
               <div className="mt-4 flex items-center gap-2 rounded-md bg-canvas p-2">
                 <code className="min-w-0 flex-1 break-all px-2 font-mono text-xs text-ink">{newAgent.apiKey}</code>
                 <CopyButton value={newAgent.apiKey} label="Copy agent API key" />
               </div>
               <div className="mt-4 flex flex-wrap items-center gap-3">
-                <Badge tone="warning">Status: PENDING</Badge>
+                <Badge tone="warning">Status: {newAgent.agent.status}</Badge>
                 <p className="text-sm leading-5 text-canvas-soft/85">
-                  Activate this agent on-chain below before its key can be used.
+                  {newAgent.agent.status === "PENDING"
+                    ? "Activate this agent on-chain below before its key can be used."
+                    : "Update the key in your agent's backend before its next request."}
                 </p>
               </div>
               <div className="mt-4">
@@ -547,6 +577,15 @@ export function AgentsClient({
                             <Button
                               variant="tertiary"
                               size="sm"
+                              onClick={() => { setRotateTarget(agent); setRotateError(null); }}
+                              disabled={busy}
+                            >
+                              <KeyRound className="h-4 w-4" aria-hidden="true" />
+                              Rotate API key
+                            </Button>
+                            <Button
+                              variant="tertiary"
+                              size="sm"
                               onClick={() => { setRevokeTarget(agent); setRevokeError(null); }}
                               disabled={busy}
                             >
@@ -718,6 +757,34 @@ curl -s -X POST "$BASE/api/agent/actions/ACTION_ID/submit" \\
             </Alert>
           ) : null}
         </div>
+      </Modal>
+
+      <Modal
+        open={rotateTarget !== null}
+        onClose={() => { if (!rotating) setRotateTarget(null); }}
+        title={`Rotate API key for ${rotateTarget?.name ?? "agent"}?`}
+        description="A new API key is issued immediately and the previous key stops working at once. Your agent's backend must be updated with the new key before its next request."
+        footer={
+          <>
+            <Button variant="tertiary" onClick={() => setRotateTarget(null)} disabled={rotating}>
+              Cancel
+            </Button>
+            <Button onClick={handleRotateKey} loading={rotating}>
+              Rotate key
+            </Button>
+          </>
+        }
+      >
+        {rotateError ? (
+          <Alert tone="error" title="Could not rotate API key">
+            {rotateError}
+          </Alert>
+        ) : (
+          <p className="text-sm leading-5 text-body">
+            Rotating does not change the agent&apos;s on-chain mandate or status. The new key is shown once and
+            stored only as a hash.
+          </p>
+        )}
       </Modal>
 
       <Modal

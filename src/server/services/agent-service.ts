@@ -200,7 +200,6 @@ export async function registerAgent(
       perTxLimit: fields.perTxLimit.toString(),
       dailyLimit: fields.dailyLimit.toString(),
       canExecute: fields.canExecute,
-      canAllocate: false,
     },
   });
 
@@ -374,6 +373,26 @@ export interface AuthenticatedAgent {
 }
 
 /**
+ * Rotates an agent's API key. The previous key stops working immediately; the
+ * new raw key is returned once and only its hash is stored.
+ */
+export async function rotateAgentKey(
+  ownerAddress: string,
+  agentId: string,
+): Promise<{ agent: AgentDTO; apiKey: string }> {
+  const { agent } = await getAgentForOwner(ownerAddress, agentId);
+  if (agent.status === "REVOKED") {
+    throw conflict("AGENT_REVOKED", "Revoked agents cannot be modified.");
+  }
+  const { rawKey, apiKeyHash } = generateApiKey();
+  const updated = await prisma.agent.update({
+    where: { id: agent.id },
+    data: { apiKeyHash },
+  });
+  return { agent: toAgentDTO(updated), apiKey: rawKey };
+}
+
+/**
  * Authenticates an agent API request using `Authorization: Bearer kd_...`.
  * Only agents that are ACTIVE on-chain (DB state synced from confirmed
  * transactions) may use the agent API.
@@ -396,7 +415,7 @@ export async function authenticateAgentRequest(request: NextRequest): Promise<Au
     throw unauthorized("AGENT_AUTH_INVALID", "The agent API key is not valid.");
   }
 
-  enforceRateLimit(`agent:${agent.id}`, getConfig().limits.agentPerMinute, 60_000);
+  await enforceRateLimit(`agent:${agent.id}`, getConfig().limits.agentPerMinute, 60_000);
 
   if (agent.status === "PENDING") {
     throw forbidden(

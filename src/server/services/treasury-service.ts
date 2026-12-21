@@ -12,6 +12,7 @@ import { explorerContractUrl, explorerTxUrl, getAssetConfig, getConfig } from ".
 import { prisma } from "../db";
 import { AppError, conflict, notFound } from "../http";
 import { readTreasuryChainState } from "../stellar/reads";
+import { prepareRenewTreasuryState as prepareRenewTreasuryStateOnchain, readContractTtl } from "../stellar/ttl";
 import {
   scAddress,
   scAddressVec,
@@ -121,15 +122,27 @@ export async function getTreasuryPageData(ownerAddress: string): Promise<Treasur
       recentActivity: [],
       agentsCount: 0,
       activeAgentsCount: 0,
+      ttl: null,
+      ttlError: null,
     };
   }
 
-  const [{ chain, chainError }, recentActivity, agentsCount, activeAgentsCount] =
+  const [{ chain, chainError }, recentActivity, agentsCount, activeAgentsCount, ttlResult] =
     await Promise.all([
       readChainStateSafe(treasury),
       listRecentActivities(treasury.id, 12),
       prisma.agent.count({ where: { treasuryId: treasury.id } }),
       prisma.agent.count({ where: { treasuryId: treasury.id, status: "ACTIVE" } }),
+      readContractTtl(treasury.contractId).then(
+        (ttl) => ({ ttl, error: null as string | null }),
+        (error) => ({
+          ttl: null,
+          error:
+            error instanceof AppError
+              ? error.message
+              : "Could not read the contract TTL from the Stellar network.",
+        }),
+      ),
     ]);
 
   return {
@@ -139,7 +152,70 @@ export async function getTreasuryPageData(ownerAddress: string): Promise<Treasur
     recentActivity,
     agentsCount,
     activeAgentsCount,
+    ttl: ttlResult.ttl,
+    ttlError: ttlResult.error,
   };
+}
+
+/** Upper bound on replay references renewed in a single keeper transaction. */
+const MAX_RENEWED_REFS = 50;
+
+/**
+ * Builds the keeper transaction that renews the treasury contract's instance
+ * TTL and the replay-protection TTL of its executed references. The call moves
+ * no funds and changes no policy, so it needs no contract-level authorization;
+ * the owner only pays the network fee.
+ */
+export async function prepareRenewTreasuryState(ownerAddress: string) {
+  const treasury = await requireTreasury(ownerAddress);
+
+  // Only references that already exist on-chain are renewed. The contract skips
+  // unknown references, so sending a stale list is harmless, but a short list
+  // keeps the transaction footprint small.
+  const [payments, runs] = await Promise.all([
+    prisma.payment.findMany({
+      where: { treasuryId: treasury.id, status: "CONFIRMED" },
+      orderBy: { executedAt: "desc" },
+      select: { onchainRef: true },
+      take: MAX_RENEWED_REFS,
+    }),
+    prisma.allocationRun.findMany({
+      where: { treasuryId: treasury.id, status: "CONFIRMED" },
+      orderBy: { confirmedAt: "desc" },
+      select: { onchainRef: true },
+      take: MAX_RENEWED_REFS,
+    }),
+  ]);
+  const executedRefs = [...payments.map((p) => p.onchainRef), ...runs.map((r) => r.onchainRef)].slice(
+    0,
+    MAX_RENEWED_REFS,
+  );
+
+  const renewal = await prepareRenewTreasuryStateOnchain({
+    ownerAddress,
+    contractId: treasury.contractId,
+    executedRefs,
+  });
+
+  return prepareAction({
+    kind: "RENEW_TTL",
+    ownerAddress,
+    treasuryId: treasury.id,
+    agentId: null,
+    signerAddress: ownerAddress,
+    contractId: treasury.contractId,
+    method: renewal.method,
+    args: [],
+    prepared: renewal.prepared,
+    payload: {
+      method: renewal.method,
+      restored: renewal.restored,
+      referenceCount: executedRefs.length,
+    },
+    summary: renewal.restored
+      ? "Restore archived treasury state on-chain"
+      : "Renew the treasury contract's on-chain state TTL",
+  });
 }
 
 export interface CreateTreasuryInput {
@@ -196,20 +272,6 @@ export async function prepareCreateTreasury(
   if (existing) {
     throw conflict("TREASURY_EXISTS", "A treasury already exists for this account.");
   }
-  const pendingDeployment = await prisma.preparedAction.findFirst({
-    where: {
-      ownerAddress,
-      kind: "CREATE_TREASURY",
-      status: { in: ["PREPARED", "SUBMITTING", "SUBMITTED"] },
-      expiresAt: { gt: new Date() },
-    },
-  });
-  if (pendingDeployment) {
-    throw conflict(
-      "TREASURY_DEPLOYMENT_PENDING",
-      "A treasury deployment is already waiting for signature. Complete or let it expire before starting another.",
-    );
-  }
 
   const salt = randomBytes(32).toString("hex");
   const payload: CreateTreasuryPayload = {
@@ -229,6 +291,10 @@ export async function prepareCreateTreasury(
     ownerAddress,
     treasuryId: null,
     agentId: null,
+    // The claim makes the one-treasury-per-owner rule hold in the app too, not
+    // only in the factory contract: a second deployment prepared concurrently
+    // is rejected before it can be signed.
+    activeKey: `treasury:${ownerAddress}`,
     signerAddress: ownerAddress,
     contractId: getConfig().stellar.factoryContractId,
     method: "create_treasury",

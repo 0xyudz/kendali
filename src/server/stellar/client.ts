@@ -3,6 +3,7 @@ import {
   Horizon,
   Keypair,
   Operation,
+  SorobanDataBuilder,
   Transaction,
   TransactionBuilder,
   rpc,
@@ -59,22 +60,33 @@ export function isRpcUnavailableError(error: unknown): boolean {
 }
 
 export function rpcUnavailable(cause?: unknown): AppError {
-  const message = cause instanceof Error ? cause.message : cause ? String(cause) : undefined;
+  // Only the error class/name is surfaced. Raw RPC error text can include URLs
+  // with embedded credentials or upstream request IDs and does not help the
+  // caller act, so it stays out of the API response and is logged server-side.
+  if (cause) {
+    console.error(
+      "[kendali] Stellar RPC unavailable:",
+      cause instanceof Error ? cause.message : String(cause),
+    );
+  }
   return new AppError(
     503,
     "RPC_UNAVAILABLE",
     "Could not reach the Stellar RPC network. Check your connection and try again.",
-    { details: message ? { cause: message.slice(0, 300) } : undefined },
   );
 }
 
 export function horizonUnavailable(cause?: unknown): AppError {
-  const message = cause instanceof Error ? cause.message : cause ? String(cause) : undefined;
+  if (cause) {
+    console.error(
+      "[kendali] Stellar Horizon unavailable:",
+      cause instanceof Error ? cause.message : String(cause),
+    );
+  }
   return new AppError(
     503,
     "HORIZON_UNAVAILABLE",
     "Could not reach Stellar Horizon. Check your connection and try again.",
-    { details: message ? { cause: message.slice(0, 300) } : undefined },
   );
 }
 
@@ -97,6 +109,130 @@ export async function getRpcAccount(address: string): Promise<Account> {
 export interface SimulationSuccess {
   retval: xdr.ScVal;
   raw: rpc.Api.SimulateTransactionSuccessResponse;
+}
+
+function archivedError(): AppError {
+  return new AppError(
+    409,
+    "CONTRACT_STATE_ARCHIVED",
+    "This contract's on-chain state was archived by the network after a long idle period. Renew it from the Treasury page, then try again.",
+  );
+}
+
+/**
+ * A simulation can succeed while reporting a `restorePreamble`: the invocation
+ * would work only after archived ledger entries are restored. Treating that
+ * response as a normal success would prepare a transaction the network rejects,
+ * so callers get an explicit, actionable error instead.
+ */
+export function simulationNeedsRestore(simulation: rpc.Api.SimulateTransactionResponse): boolean {
+  return rpc.Api.isSimulationRestore(simulation);
+}
+
+/**
+ * Builds the `restoreFootprint` transaction that un-archives the entries a
+ * simulation reported in its restore preamble. The transaction is permissionless
+ * apart from the source account's fee signature.
+ */
+export async function prepareRestoreTransaction(params: {
+  sourceAddress: string;
+  contractId: string;
+  restoreTransactionData: string | xdr.SorobanTransactionData;
+  timeoutSeconds?: number;
+}): Promise<PreparedContractCall> {
+  const timeoutSeconds = params.timeoutSeconds ?? 300;
+  const account = await getRpcAccount(params.sourceAddress);
+  const sorobanData =
+    typeof params.restoreTransactionData === "string"
+      ? new SorobanDataBuilder(params.restoreTransactionData).build()
+      : params.restoreTransactionData;
+  const tx = new TransactionBuilder(account, {
+    fee: BASE_FEE,
+    networkPassphrase: networkPassphrase(),
+  })
+    .setSorobanData(sorobanData)
+    .addOperation(Operation.restoreFootprint({}))
+    .setTimeout(timeoutSeconds)
+    .build();
+
+  let simulation: rpc.Api.SimulateTransactionResponse;
+  try {
+    simulation = await getRpcServer().simulateTransaction(tx);
+  } catch (error) {
+    throw rpcUnavailable(error);
+  }
+  if (rpc.Api.isSimulationError(simulation)) {
+    throw mapSimulationError(simulation.error, "treasury");
+  }
+
+  let prepared: Transaction | import("@stellar/stellar-sdk").FeeBumpTransaction;
+  try {
+    prepared = await getRpcServer().prepareTransaction(tx);
+  } catch (error) {
+    if (isRpcUnavailableError(error)) throw rpcUnavailable(error);
+    const message = error instanceof Error ? error.message : String(error);
+    throw mapSimulationError(message, "treasury");
+  }
+  if (!(prepared instanceof Transaction)) {
+    throw new AppError(502, "PREPARE_FAILED", "The network returned an unexpected transaction type.");
+  }
+  const maxTime = prepared.timeBounds ? Number(prepared.timeBounds.maxTime) : 0;
+  return {
+    xdr: prepared.toXDR(),
+    hash: Buffer.from(prepared.hash()).toString("hex"),
+    expiresAt:
+      Number.isFinite(maxTime) && maxTime > 0
+        ? new Date(maxTime * 1000)
+        : new Date(Date.now() + timeoutSeconds * 1000),
+    fee: String(prepared.fee),
+  };
+}
+
+/**
+ * Simulates a contract call and, when the network reports that archived ledger
+ * entries must be restored first, returns a prepared `restoreFootprint`
+ * transaction. Returns `null` when no restoration is needed.
+ */
+export async function prepareRestoreForCall(params: {
+  sourceAddress: string;
+  contractId: string;
+  method: string;
+  args: xdr.ScVal[];
+  timeoutSeconds?: number;
+}): Promise<PreparedContractCall | null> {
+  const timeoutSeconds = params.timeoutSeconds ?? 300;
+  const account = await getRpcAccount(params.sourceAddress);
+  const tx = new TransactionBuilder(account, {
+    fee: BASE_FEE,
+    networkPassphrase: networkPassphrase(),
+  })
+    .addOperation(
+      Operation.invokeContractFunction({
+        contract: params.contractId,
+        function: params.method,
+        args: params.args,
+      }),
+    )
+    .setTimeout(timeoutSeconds)
+    .build();
+
+  let simulation: rpc.Api.SimulateTransactionResponse;
+  try {
+    simulation = await getRpcServer().simulateTransaction(tx);
+  } catch (error) {
+    throw rpcUnavailable(error);
+  }
+  if (rpc.Api.isSimulationError(simulation)) {
+    throw mapSimulationError(simulation.error, "treasury");
+  }
+  if (!rpc.Api.isSimulationRestore(simulation)) return null;
+
+  return prepareRestoreTransaction({
+    sourceAddress: params.sourceAddress,
+    contractId: params.contractId,
+    restoreTransactionData: simulation.restorePreamble.transactionData.build(),
+    timeoutSeconds,
+  });
 }
 
 /**
@@ -132,6 +268,9 @@ export async function simulateViewWithAccount(
   }
   if (rpc.Api.isSimulationError(simulation)) {
     throw mapSimulationError(simulation.error, kind);
+  }
+  if (simulationNeedsRestore(simulation)) {
+    throw archivedError();
   }
   const success = simulation as rpc.Api.SimulateTransactionSuccessResponse;
   if (!success.result?.retval) {
@@ -199,6 +338,12 @@ export async function prepareContractCall(params: {
   }
   if (rpc.Api.isSimulationError(simulation)) {
     throw mapSimulationError(simulation.error, params.kind ?? "treasury");
+  }
+  if (simulationNeedsRestore(simulation)) {
+    // The network would accept the call only after archived entries are
+    // restored. Preparing it anyway would produce a transaction the network
+    // rejects; fail with an explicit, actionable error instead.
+    throw archivedError();
   }
 
   let prepared: Transaction | import("@stellar/stellar-sdk").FeeBumpTransaction;
