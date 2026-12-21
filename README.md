@@ -12,16 +12,18 @@ Kendali lets a treasury owner define spending rules that are enforced on-chain b
 - **Payment Executions** — owner, AI, and agent proposals with approve/reject, idempotent execution, agent mandate checks, explicit policy-violation errors, and receipts created on confirmation.
 - **Revenue Allocation** — percentage rules stored on-chain, largest-remainder integer split, preview, and owner-triggered execution.
 - **Receipts** — on-chain verification via Soroban RPC (Horizon fallback), shareable public links at `/r/<token>` that can be revoked, and Stellar Explorer links.
-- **Agent Integration** — register an agent with a Stellar address and mandate, receive an API key once, activate/pause/revoke, and let agents create proposals and self-execute payments within their mandate via a bearer-token API.
+- **Agent Integration** — register an agent with a Stellar address and mandate, receive an API key once, rotate or revoke the key, activate/pause/revoke the mandate, and let agents create proposals and self-execute payments within their mandate via a bearer-token API.
+- **Contract state lifetime** — the treasury page shows how long the contract instance stays live on Soroban and lets the owner call the permissionless keeper (`extend_instance_ttl` / `renew_executed_refs`) or restore archived state, so an idle treasury is not silently archived.
 
 ## Architecture
 
 - **App**: Next.js 15 App Router (React 19, TypeScript, Tailwind) with server components for pages and route handlers under `src/app/api`. UI follows `DESIGN.md`.
 - **Contracts**: `contracts/kendali-treasury` and `contracts/kendali-factory` (Rust, `soroban-sdk` 30). The factory deploys one treasury per owner and asset. Policy checks, agent limits, replay protection (`ExecutedRef`), and allocation splits are enforced inside the treasury contract, not only in the app.
 - **Data**: Prisma 6 + SQLite (`prisma/schema.prisma`, migration in `prisma/migrations`). Private keys are never stored; only wallet addresses, API key hashes, and transaction state.
-- **Auth**: SEP-10-style challenge transaction (`ManageData` nonce, signed by the wallet, never submitted) exchanged for an HS256 JWT in an httpOnly `kendali_session` cookie.
+- **Auth**: SEP-10-style challenge transaction (`ManageData` nonce, signed by the wallet, never submitted) exchanged for an HS256 JWT in an httpOnly `kendali_session` cookie. Sessions carry a per-user epoch that is checked against the database on every request, so logout revokes existing tokens.
 - **Stellar layer**: `src/server/stellar` builds, simulates, and submits transactions; `src/server/services` holds domain logic.
-- **Prepared actions**: every state-changing chain call follows `PREPARED → SUBMITTING → SUBMITTED → CONFIRMED | FAILED | EXPIRED`. Submit verifies the transaction hash and signer; stuck or expired actions are reconciled; confirmed side effects are applied once in a transaction. Payments are idempotent per treasury + idempotency key.
+- **Prepared actions**: every state-changing chain call follows `PREPARED → SUBMITTING → SUBMITTED → CONFIRMED | FAILED | EXPIRED`. Submit verifies the transaction hash and signer; stuck or expired actions are reconciled; confirmed side effects are applied once in a transaction. Payments are idempotent per treasury + idempotency key, and a unique `activeKey` claim allows only one in-flight action per payment, per owner (treasury creation) and per treasury (allocation).
+- **Rate limiting**: durable fixed-window counters in the `RateLimitBucket` SQLite table (AI extraction, agent API, auth challenges, public receipt links). Client address comes from `X-Forwarded-For`; only the hop nearest this server is trusted unless `TRUST_PROXY=true`.
 - **UI pages**: `/treasury`, `/policies`, `/assistant`, `/payments`, `/allocation`, `/receipts`, `/agents`, plus `/r/[token]` for public receipts.
 
 ## Setup
@@ -95,8 +97,9 @@ Prerequisites: Node.js ≥ 20.9, npm. Rust with the `wasm32v1-none` target is on
 | `OPENROUTER_API_KEY` | no | — | Enables AI invoice extraction. Server-side only; never expose to the browser |
 | `OPENROUTER_BASE_URL` | no | `https://openrouter.ai/api/v1` | Must be an `https://` URL without credentials, query, or hash |
 | `OPENROUTER_MODEL` | no | `openrouter/free` | Must be `openrouter/free` or a free model ID ending in `:free`; paid models are rejected at startup |
-| `AI_RATE_LIMIT_PER_HOUR` | no | `20` | Per user, in-memory |
-| `AGENT_RATE_LIMIT_PER_MINUTE` | no | `30` | Per agent, in-memory |
+| `AI_RATE_LIMIT_PER_HOUR` | no | `20` | Per user and per IP, stored in SQLite |
+| `AGENT_RATE_LIMIT_PER_MINUTE` | no | `30` | Per agent, stored in SQLite |
+| `TRUST_PROXY` | no | `false` | Set `true` only when a reverse proxy overwrites `X-Forwarded-For` |
 
 ## AI Payment Assistant (OpenRouter)
 
@@ -113,15 +116,15 @@ The assistant calls OpenRouter's stateless Responses API (`POST {OPENROUTER_BASE
 
 ## Contracts
 
-- Treasury: `contracts/kendali-treasury` — policy storage and enforcement, owner `pay`/`withdraw`, agent `pay`, deposits, pause, allocation rules and execution, replay protection.
-- Factory: `contracts/kendali-factory` — stores the admin and treasury WASM hash; `create_treasury(...)` deploys a treasury per owner and salt.
+- Treasury: `contracts/kendali-treasury` — policy storage and enforcement, owner `pay`/`withdraw`, agent `pay`, deposits, pause, allocation rules and execution, replay protection, and the permissionless TTL keepers (`extend_instance_ttl`, `renew_executed_refs`).
+- Factory: `contracts/kendali-factory` — stores the admin and treasury WASM hash; `create_treasury(...)` deploys one treasury per owner and `get_treasury_for_owner(...)` looks it up.
 
 ```bash
 npm run contract:test    # cargo test
 npm run contract:build   # wasm32v1-none release build
 ```
 
-Deployed testnet factory: `CBFOZZIGPOCFOLZLRBSMCC4Q6AVEEIWJP6NPN7YIHVY66AXCOWYDYCVL`.
+Deployed testnet factory: `CBFOZZIGPOCFOLZLRBSMCC4Q6AVEEIWJP6NPN7YIHVY66AXCOWYDYCVL`. This deployment predates the TTL keeper entrypoints and `get_treasury_for_owner`; run `npm run chain:setup` to deploy the current contracts, then create a treasury with the new factory.
 
 ## Agent API
 
@@ -177,6 +180,7 @@ npm run build
 - Allocations and policy changes are owner-triggered only; agents cannot allocate or modify policies.
 - AI proposals always require owner approval. The AI provider call requires `OPENROUTER_API_KEY` (free models only); no key is included in this repository. Free model availability and rate limits vary; scanned image-only PDFs depend on the free `cloudflare-ai` parser quality.
 - x402 and MPP are not integrated.
-- Rate limiting is in-memory per server process, and SQLite targets a single-instance deployment.
+- Rate limiting is durable across restarts through SQLite, and SQLite targets a single-instance deployment (WAL mode is enabled at startup).
+- Treasury contract state has a Soroban time-to-live. The Treasury page shows the remaining lifetime and renews it through the permissionless keeper entrypoints; a treasury that is never renewed can be archived by the network until restored.
 - `chain:setup` targets testnet (Friendbot funding); mainnet requires a pre-funded deployer, an explicit `STELLAR_RPC_URL`, and your own factory deployment.
 - USDC flows require a funded account with a USDC trustline; the testnet end-to-end run was performed with XLM.
