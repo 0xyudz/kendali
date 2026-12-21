@@ -290,6 +290,58 @@ describe("allocation preview", () => {
     expect(preview.distributions[0].amountStroops).toBe("1200000000");
   });
 
+  it("exposes an in-flight allocation so the page can resume or reconcile it", async () => {
+    await seedTreasury();
+    const { action } = await env.allocation.prepareAllocationExecution(TEST_OWNER, "10");
+
+    const data = await env.allocation.getAllocationPageData(TEST_OWNER);
+    expect(data.pendingAction?.actionId).toBe(action.actionId);
+    expect(data.pendingAction?.status).toBe("PREPARED");
+    expect(data.pendingAction?.preparedBy).toBe("OWNER");
+
+    // A second attempt is still refused while the action is in flight.
+    await expect(
+      env.allocation.prepareAllocationExecution(TEST_OWNER, "10"),
+    ).rejects.toSatisfy((error: unknown) => {
+      expectAppError(error, "ALLOCATION_IN_PROGRESS", 409);
+      return true;
+    });
+  });
+
+  it("releases the claim once an in-flight allocation is confirmed", async () => {
+    await seedTreasury();
+    const { action } = await env.allocation.prepareAllocationExecution(TEST_OWNER, "10");
+    await env.prisma.preparedAction.update({
+      where: { id: action.actionId },
+      data: { status: "SUBMITTED", txHash: action.hash },
+    });
+    mocks.getTransaction.mockResolvedValue({ status: "SUCCESS", ledger: 4242 });
+
+    // Reading the page reconciles the submitted action and clears the claim.
+    const data = await env.allocation.getAllocationPageData(TEST_OWNER);
+    expect(data.pendingAction).toBeNull();
+    expect(data.runs[0].status).toBe("CONFIRMED");
+
+    const next = await env.allocation.prepareAllocationExecution(TEST_OWNER, "10");
+    expect(next.action.actionId).not.toBe(action.actionId);
+  });
+
+  it("does not keep blocking on an expired allocation action", async () => {
+    await seedTreasury();
+    const { action } = await env.allocation.prepareAllocationExecution(TEST_OWNER, "10");
+    await env.prisma.preparedAction.update({
+      where: { id: action.actionId },
+      data: { expiresAt: new Date(Date.now() - 1_000) },
+    });
+
+    // `getAllocationPageData` expires the stale row, so the page shows no
+    // pending action and a fresh allocation can be prepared.
+    const data = await env.allocation.getAllocationPageData(TEST_OWNER);
+    expect(data.pendingAction).toBeNull();
+    const next = await env.allocation.prepareAllocationExecution(TEST_OWNER, "10");
+    expect(next.action.actionId).not.toBe(action.actionId);
+  });
+
   it("uses the on-chain policy read for chain state", async () => {
     await seedTreasury();
     mocks.readTreasuryChainState.mockResolvedValue({

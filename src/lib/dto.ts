@@ -84,6 +84,12 @@ export interface TreasuryPageData {
   /** Soroban ledger TTL of the treasury contract instance, read from RPC. */
   ttl: ContractTtlStateDTO | null;
   ttlError: string | null;
+  /**
+   * A treasury deployment that is still waiting for a signature or ledger
+   * confirmation. Lets the owner resume or reconcile it instead of starting a
+   * second deployment that the single-flight claim would reject.
+   */
+  pendingAction: PendingActionDTO | null;
 }
 
 /**
@@ -138,13 +144,23 @@ export type PaymentStatusDTO =
   | "REJECTED"
   | "EXPIRED";
 
-export interface PendingPaymentActionDTO {
+/**
+ * A prepared action that has not reached a terminal status yet. Shared by the
+ * treasury, allocation and payment pages so an action whose signature or ledger
+ * confirmation was interrupted can always be resumed or reconciled.
+ */
+export interface PendingActionDTO {
   actionId: string;
   hash: string;
   xdr: string;
   status: "PREPARED" | "SUBMITTING" | "SUBMITTED";
   expiresAt: string;
   networkPassphrase: string;
+  /**
+   * Who must sign the prepared transaction. The owner dashboard cannot submit
+   * an agent-prepared action: it can only show its status.
+   */
+  preparedBy: "OWNER" | "AGENT";
 }
 
 export interface PaymentDTO {
@@ -174,7 +190,7 @@ export interface PaymentDTO {
    * exists. Lets the UI resume signing or reconcile an action whose result was
    * not observed (for example after a page reload).
    */
-  pendingAction: PendingPaymentActionDTO | null;
+  pendingAction: PendingActionDTO | null;
 }
 
 export interface PaymentsPageData {
@@ -259,6 +275,12 @@ export interface AllocationPageData {
   ruleSets: AllocationRuleSetDTO[];
   runs: AllocationRunDTO[];
   balanceStroops: string | null;
+  /**
+   * An allocation execution that is still waiting for a signature or ledger
+   * confirmation. Only one may be in flight per treasury, so the UI needs this
+   * to resume or reconcile it instead of starting a second split.
+   */
+  pendingAction: PendingActionDTO | null;
 }
 
 export type AgentStatusDTO = "PENDING" | "ACTIVE" | "PAUSED" | "REVOKED";

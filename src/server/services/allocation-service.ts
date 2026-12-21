@@ -18,7 +18,7 @@ import type {
 } from "@/lib/dto";
 import { explorerTxUrl } from "../config";
 import { prisma } from "../db";
-import { AppError, conflict, notFound, unprocessable } from "../http";
+import { conflict, unprocessable } from "../http";
 import { getRpcAccount } from "../stellar/client";
 import { scAllocationRules, scBytesHex, scI128 } from "../stellar/encoding";
 import {
@@ -26,6 +26,7 @@ import {
   getAllocationRulesOnchain,
 } from "../stellar/reads";
 import {
+  findPendingAction,
   prepareAction,
   type ExecuteAllocationPayload,
   type SetAllocationRulesPayload,
@@ -95,8 +96,18 @@ export async function getAllocationPageData(ownerAddress: string): Promise<Alloc
       ruleSets: [],
       runs: [],
       balanceStroops: null,
+      pendingAction: null,
     };
   }
+
+  // One allocation execution at a time. Exposing the in-flight action lets the
+  // page resume or reconcile it instead of dead-ending on the claim. It is
+  // resolved first so the runs list below already reflects a confirmation.
+  const pendingAction = await findPendingAction({
+    ownerAddress,
+    kind: "EXECUTE_ALLOCATION",
+    treasuryId: treasury.id,
+  });
 
   const [{ chain, chainError }, ruleSets, runs] = await Promise.all([
     readChainStateSafe(treasury),
@@ -118,6 +129,7 @@ export async function getAllocationPageData(ownerAddress: string): Promise<Alloc
     ruleSets: ruleSets.map(toRuleSetDTO),
     runs: runs.map(toRunDTO),
     balanceStroops: chain?.balanceStroops ?? null,
+    pendingAction,
   };
 }
 
@@ -281,13 +293,12 @@ export async function prepareAllocationExecution(
 
   // One allocation execution at a time per treasury. An in-flight action may
   // already be broadcasting, and starting a second run would double-allocate.
-  const inFlight = await prisma.preparedAction.findFirst({
-    where: {
-      treasuryId: treasury.id,
-      kind: "EXECUTE_ALLOCATION",
-      status: { in: ["PREPARED", "SUBMITTING", "SUBMITTED"] },
-      expiresAt: { gt: new Date() },
-    },
+  // Reconciling first releases the claim of an action that already confirmed
+  // or expired, so a stale row can never block the owner forever.
+  const inFlight = await findPendingAction({
+    ownerAddress,
+    kind: "EXECUTE_ALLOCATION",
+    treasuryId: treasury.id,
   });
   if (inFlight) {
     throw conflict(
@@ -353,21 +364,4 @@ export async function prepareAllocationExecution(
     await prisma.allocationRun.delete({ where: { id: run.id } }).catch(() => undefined);
     throw error;
   }
-}
-
-export async function getRunForOwner(ownerAddress: string, runId: string) {
-  const treasury = await requireTreasury(ownerAddress);
-  const run = await prisma.allocationRun.findFirst({
-    where: { id: runId, treasuryId: treasury.id },
-  });
-  if (!run) {
-    throw notFound("ALLOCATION_RUN_NOT_FOUND", "This allocation run was not found.");
-  }
-  return run;
-}
-
-export function allocationError(error: unknown): string {
-  if (error instanceof AppError) return error.message;
-  if (error instanceof Error) return error.message;
-  return "Unexpected error";
 }

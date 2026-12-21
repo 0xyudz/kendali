@@ -19,7 +19,7 @@ import type {
   PaymentDTO,
   PaymentPolicySnapshotDTO,
   PaymentsPageData,
-  PendingPaymentActionDTO,
+  PendingActionDTO,
   PolicyDTO,
   PolicyPreviewDTO,
   PolicyViolationDTO,
@@ -35,7 +35,6 @@ import {
   type OnchainAgent,
   type OnchainPolicy,
 } from "../stellar/reads";
-import { networkPassphrase } from "../stellar/client";
 import { scAddress, scBytesHex, scI128, scString } from "../stellar/encoding";
 import {
   markExpired,
@@ -43,6 +42,7 @@ import {
   prepareAction,
   preparedActionToDTO,
   reconcileAction,
+  toPendingActionDTO,
   type PayPayload,
 } from "./action-service";
 import { readChainStateSafe, requireTreasury, toTreasuryDTO } from "./treasury-service";
@@ -54,7 +54,7 @@ export type PaymentWithRelations = Payment & {
   agent?: { name: string } | null;
   receipt?: { id: string } | null;
   /** Active PAY action for this payment, resolved by the caller when needed. */
-  pendingAction?: PendingPaymentActionDTO | null;
+  pendingAction?: PendingActionDTO | null;
 };
 
 export function snapshotFromChain(
@@ -564,13 +564,16 @@ async function expireIfNeeded(payment: Payment): Promise<Payment> {
 export async function findActivePaymentAction(
   treasuryId: string,
   paymentId: string,
+  options: { agentId?: string | null } = {},
 ): Promise<PreparedAction | null> {
+  const agentFilter = options.agentId !== undefined ? { agentId: options.agentId } : {};
   const active = await prisma.preparedAction.findFirst({
     where: {
       treasuryId,
       paymentId,
       kind: "PAY",
       status: { in: ["PREPARED", "SUBMITTING", "SUBMITTED"] },
+      ...agentFilter,
     },
     orderBy: { createdAt: "desc" },
   });
@@ -582,6 +585,7 @@ export async function findActivePaymentAction(
       paymentId: null,
       kind: "PAY",
       status: { in: ["PREPARED", "SUBMITTING", "SUBMITTED"] },
+      ...agentFilter,
     },
     orderBy: { createdAt: "desc" },
     take: 25,
@@ -603,22 +607,8 @@ export async function findActivePaymentAction(
   return null;
 }
 
-export function pendingActionDTO(action: PreparedAction): PendingPaymentActionDTO | null {
-  if (
-    action.status !== "PREPARED" &&
-    action.status !== "SUBMITTING" &&
-    action.status !== "SUBMITTED"
-  ) {
-    return null;
-  }
-  return {
-    actionId: action.id,
-    hash: action.hash,
-    xdr: action.xdr,
-    status: action.status,
-    expiresAt: action.expiresAt.toISOString(),
-    networkPassphrase: networkPassphrase(),
-  };
+export function pendingActionDTO(action: PreparedAction): PendingActionDTO | null {
+  return toPendingActionDTO(action);
 }
 
 /**
@@ -626,14 +616,33 @@ export function pendingActionDTO(action: PreparedAction): PendingPaymentActionDT
  * action is returned for signing; a SUBMITTING/SUBMITTED action is reconciled
  * against the network first so a confirmed payment is never reported as
  * "pending" forever.
+ *
+ * The action is scoped to the signer that is asking: a transaction prepared for
+ * the agent's key can never be signed by the owner's wallet (and the reverse),
+ * so an in-flight action held by the other signer is reported as a conflict
+ * instead of being handed back to be signed with the wrong key.
  */
 async function resolveActiveActionForPayment(
   treasuryId: string,
   paymentId: string,
   summary: string,
+  signerAgentId: string | null,
 ): Promise<{ action: PreparedActionDTO | null; reconciled: PreparedAction | null }> {
-  const active = await findActivePaymentAction(treasuryId, paymentId);
-  if (!active) return { action: null, reconciled: null };
+  const active = await findActivePaymentAction(treasuryId, paymentId, {
+    agentId: signerAgentId,
+  });
+  if (!active) {
+    const otherSigner = await findActivePaymentAction(treasuryId, paymentId);
+    if (otherSigner) {
+      throw conflict(
+        "PAYMENT_ACTION_OTHER_SIGNER",
+        otherSigner.agentId
+          ? "The agent already prepared a transaction for this payment and must submit it. The owner cannot sign it."
+          : "The owner already prepared a transaction for this payment and must submit it. The agent cannot sign it.",
+      );
+    }
+    return { action: null, reconciled: null };
+  }
 
   const reconciled = await reconcileAction(active);
   if (reconciled.status === "CONFIRMED" || reconciled.status === "FAILED") {
@@ -686,7 +695,7 @@ export async function prepareOwnerPaymentExecution(
   }
 
   const summary = `Pay ${payment.amount} ${payment.assetCode} to ${payment.recipient.slice(0, 6)}…${payment.recipient.slice(-4)}`;
-  const existing = await resolveActiveActionForPayment(treasury.id, payment.id, summary);
+  const existing = await resolveActiveActionForPayment(treasury.id, payment.id, summary, null);
   if (existing.action) return existing.action;
 
   const state = await readPolicyState({
@@ -764,7 +773,7 @@ export async function prepareAgentPaymentExecution(
   }
 
   const summary = `Agent ${agent.name}: pay ${payment.amount} ${payment.assetCode}`;
-  const existing = await resolveActiveActionForPayment(treasury.id, payment.id, summary);
+  const existing = await resolveActiveActionForPayment(treasury.id, payment.id, summary, agent.id);
   if (existing.action) return existing.action;
 
   const [state, agentState] = await Promise.all([

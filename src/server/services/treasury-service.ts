@@ -21,7 +21,7 @@ import {
   scI128,
   scU32,
 } from "../stellar/encoding";
-import { prepareAction, type CreateTreasuryPayload } from "./action-service";
+import { findPendingAction, prepareAction, type CreateTreasuryPayload } from "./action-service";
 
 export function toTreasuryDTO(row: Treasury): TreasuryDTO {
   return {
@@ -113,6 +113,13 @@ export async function readChainStateSafe(
 }
 
 export async function getTreasuryPageData(ownerAddress: string): Promise<TreasuryPageData> {
+  // Resolve any in-flight deployment first: if it has already confirmed on
+  // chain, reconciling it records the treasury row that we read just below.
+  const pendingAction = await findPendingAction({
+    ownerAddress,
+    kind: "CREATE_TREASURY",
+  });
+
   const treasury = await getTreasuryByOwner(ownerAddress);
   if (!treasury) {
     return {
@@ -124,6 +131,7 @@ export async function getTreasuryPageData(ownerAddress: string): Promise<Treasur
       activeAgentsCount: 0,
       ttl: null,
       ttlError: null,
+      pendingAction,
     };
   }
 
@@ -154,6 +162,7 @@ export async function getTreasuryPageData(ownerAddress: string): Promise<Treasur
     activeAgentsCount,
     ttl: ttlResult.ttl,
     ttlError: ttlResult.error,
+    pendingAction: null,
   };
 }
 

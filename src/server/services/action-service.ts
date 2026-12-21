@@ -7,6 +7,7 @@ import type {
   ActionResultDTO,
   AllocationRuleDTO,
   AllocationShareDTO,
+  PendingActionDTO,
   PreparedActionDTO,
 } from "@/lib/dto";
 import { explorerTxUrl, getConfig } from "../config";
@@ -243,6 +244,62 @@ export function preparedActionToDTO(action: PreparedAction, summary?: string): P
     networkPassphrase: networkPassphrase(),
     summary,
   };
+}
+
+/**
+ * Describes an action that has not reached a terminal status yet, so a page can
+ * offer "Resume signing" (PREPARED) or "Reconcile" (SUBMITTING / SUBMITTED)
+ * instead of leaving the owner blocked by the single-flight claim.
+ */
+export function toPendingActionDTO(action: PreparedAction): PendingActionDTO | null {
+  if (
+    action.status !== "PREPARED" &&
+    action.status !== "SUBMITTING" &&
+    action.status !== "SUBMITTED"
+  ) {
+    return null;
+  }
+  return {
+    actionId: action.id,
+    hash: action.hash,
+    xdr: action.xdr,
+    status: action.status,
+    expiresAt: action.expiresAt.toISOString(),
+    networkPassphrase: networkPassphrase(),
+    preparedBy: action.agentId ? "AGENT" : "OWNER",
+  };
+}
+
+/**
+ * Finds the in-flight action of a kind for an owner (optionally scoped to one
+ * treasury) and reconciles it with the network, so a page reload shows the real
+ * outcome instead of a stale pending row.
+ */
+export async function findPendingAction(params: {
+  ownerAddress: string;
+  kind: ActionKind;
+  treasuryId?: string | null;
+}): Promise<PendingActionDTO | null> {
+  const active = await prisma.preparedAction.findFirst({
+    where: {
+      ownerAddress: params.ownerAddress,
+      kind: params.kind,
+      status: { in: ["PREPARED", "SUBMITTING", "SUBMITTED"] },
+      ...(params.treasuryId !== undefined ? { treasuryId: params.treasuryId } : {}),
+    },
+    orderBy: { createdAt: "desc" },
+  });
+  if (!active) return null;
+
+  let resolved: PreparedAction = active;
+  try {
+    resolved = await reconcileAction(active);
+  } catch (error) {
+    // A confirmed deployment whose treasury address cannot be indexed yet stays
+    // in SUBMITTED; the page still shows it so the owner can reconcile again.
+    console.error("[kendali] failed to reconcile a pending action:", error);
+  }
+  return toPendingActionDTO(resolved);
 }
 
 export function toActionResult(

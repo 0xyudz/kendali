@@ -14,6 +14,7 @@ import {
 import Link from "next/link";
 import { useState } from "react";
 import { ActionFeedback, useActionFlow } from "@/components/feature/ActionFlow";
+import { PendingActionNotice } from "@/components/feature/PendingActionNotice";
 import {
   EMPTY_POLICY_FORM,
   PolicyFields,
@@ -191,6 +192,16 @@ export function TreasuryClient({ initial, config, address }: TreasuryClientProps
           description="A Kendali treasury is a Soroban contract owned by your wallet. Its spending policy is enforced by the contract itself — not just this interface."
         />
         <ActionFeedback progress={flow.progress} error={flow.error} />
+        {data.pendingAction ? (
+          <PendingActionNotice
+            pending={data.pendingAction}
+            kind="CREATE_TREASURY"
+            flow={flow}
+            subject="treasury deployment"
+            confirmedMessage={`Your ${assetCode} treasury is live on Stellar.`}
+            onSettled={refresh}
+          />
+        ) : null}
         <Card padding="lg">
           <CardHeader
             icon={<Landmark className="h-5 w-5" />}
@@ -229,7 +240,12 @@ export function TreasuryClient({ initial, config, address }: TreasuryClientProps
                 Deploying asks your wallet to sign one Stellar transaction. The factory contract creates your
                 treasury and records the policy on-chain.
               </p>
-              <Button onClick={handleCreate} loading={flow.busy} className="shrink-0">
+              <Button
+                onClick={handleCreate}
+                loading={flow.busy}
+                disabled={Boolean(data.pendingAction)}
+                className="shrink-0"
+              >
                 Create treasury on-chain
               </Button>
             </div>

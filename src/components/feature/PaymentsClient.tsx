@@ -197,6 +197,12 @@ export function PaymentsClient({ initial, address, assetCode }: PaymentsClientPr
       if (payment.pendingAction) {
         const pending = payment.pendingAction;
         if (pending.status === "PREPARED") {
+          if (pending.preparedBy === "AGENT") {
+            flow.fail(
+              "Your agent prepared this transaction and must submit it. Reject the payment if you want to cancel it.",
+            );
+            return;
+          }
           const resumed: PreparedActionDTO = {
             actionId: pending.actionId,
             kind: "PAY",
@@ -622,7 +628,9 @@ export function PaymentsClient({ initial, address, assetCode }: PaymentsClientPr
                         <p className="text-sm leading-5 text-body">
                           {inFlight
                             ? `Transaction ${pending.hash.slice(0, 12)}… submitted — waiting for ledger confirmation.`
-                            : `A prepared transaction is waiting for your signature (expires ${formatDateTime(pending.expiresAt)}).`}
+                            : pending.preparedBy === "AGENT"
+                              ? `Your agent prepared a transaction for this payment and must submit it (expires ${formatDateTime(pending.expiresAt)}).`
+                              : `A prepared transaction is waiting for your signature (expires ${formatDateTime(pending.expiresAt)}).`}
                         </p>
                       ) : null}
                       {actionable && payment.expiresAt ? (
@@ -656,7 +664,7 @@ export function PaymentsClient({ initial, address, assetCode }: PaymentsClientPr
                             {!busy ? <RefreshCw className="h-4 w-4" aria-hidden="true" /> : null}
                             Reconcile
                           </Button>
-                        ) : actionable ? (
+                        ) : actionable && pending?.preparedBy === "OWNER" ? (
                           <Button
                             size="sm"
                             onClick={() => handleExecute(payment)}

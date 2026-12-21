@@ -12,6 +12,7 @@ import {
 import Link from "next/link";
 import { useState } from "react";
 import { ActionFeedback, useActionFlow } from "@/components/feature/ActionFlow";
+import { PendingActionNotice } from "@/components/feature/PendingActionNotice";
 import { Alert } from "@/components/ui/Alert";
 import { Badge } from "@/components/ui/Badge";
 import { Button, buttonClasses } from "@/components/ui/Button";
@@ -262,6 +263,16 @@ export function AllocationClient({ initial, address, assetCode }: AllocationClie
         </Alert>
       ) : null}
       <ActionFeedback progress={flow.progress} error={flow.error} />
+      {data.pendingAction ? (
+        <PendingActionNotice
+          pending={data.pendingAction}
+          kind="EXECUTE_ALLOCATION"
+          flow={flow}
+          subject="allocation execution"
+          confirmedMessage="Allocation settled on-chain. A receipt was created."
+          onSettled={refresh}
+        />
+      ) : null}
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
         <Card padding="lg">
@@ -491,7 +502,11 @@ export function AllocationClient({ initial, address, assetCode }: AllocationClie
               <Button
                 onClick={handleExecute}
                 loading={busy}
-                disabled={amount.trim().length === 0 || (preview !== null && !preview.sufficientBalance)}
+                disabled={
+                  Boolean(data.pendingAction) ||
+                  amount.trim().length === 0 ||
+                  (preview !== null && !preview.sufficientBalance)
+                }
               >
                 {!busy ? <Play className="h-4 w-4" aria-hidden="true" /> : null}
                 Sign & execute allocation
