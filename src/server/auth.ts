@@ -29,8 +29,8 @@ function secretKey(): Uint8Array {
   return new TextEncoder().encode(getConfig().sessionSecret);
 }
 
-export async function signSessionToken(address: string): Promise<string> {
-  return new SignJWT({})
+export async function signSessionToken(address: string, epoch = 0): Promise<string> {
+  return new SignJWT({ epoch })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(address)
     .setIssuer(JWT_ISSUER)
@@ -50,10 +50,29 @@ export async function verifySessionToken(token: string): Promise<Session | null>
     if (typeof payload.sub !== "string" || !isValidAccountAddress(payload.sub)) {
       return null;
     }
+    const tokenEpoch = typeof payload.epoch === "number" ? payload.epoch : 0;
+    const user = await prisma.user.findUnique({
+      where: { address: payload.sub },
+      select: { sessionEpoch: true },
+    });
+    if (!user || user.sessionEpoch !== tokenEpoch) {
+      return null;
+    }
     return { address: payload.sub };
   } catch {
     return null;
   }
+}
+
+/**
+ * Invalidates every session issued for this address by advancing its epoch.
+ * Called on sign-out so a copied cookie stops working immediately.
+ */
+export async function revokeSessions(address: string): Promise<void> {
+  await prisma.user.updateMany({
+    where: { address },
+    data: { sessionEpoch: { increment: 1 } },
+  });
 }
 
 export async function getSession(): Promise<Session | null> {
@@ -236,12 +255,12 @@ export async function verifyAuthChallenge(
     throw badRequest("CHALLENGE_USED", "This sign-in request was already used. Start again.");
   }
 
-  await prisma.user.upsert({
+  const user = await prisma.user.upsert({
     where: { address: challenge.address },
     create: { address: challenge.address, lastSeenAt: now },
     update: { lastSeenAt: now },
   });
 
-  const token = await signSessionToken(challenge.address);
+  const token = await signSessionToken(challenge.address, user.sessionEpoch);
   return { address: challenge.address, token };
 }

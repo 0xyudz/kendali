@@ -28,6 +28,7 @@ const MANAGED_KEYS = [
   "OPENAI_MODEL",
   "AI_RATE_LIMIT_PER_HOUR",
   "AGENT_RATE_LIMIT_PER_MINUTE",
+  "TRUST_PROXY",
 ] as const;
 
 const originalEnv: Record<string, string | undefined> = {};
@@ -101,6 +102,18 @@ describe("getConfig", () => {
       model: "openrouter/free",
     });
     expect(config.limits).toEqual({ aiPerHour: 20, agentPerMinute: 30 });
+    expect(config.trustProxy).toBe(false);
+  });
+
+  it("only trusts forwarded headers when TRUST_PROXY is explicitly enabled", () => {
+    setEnv(baseEnv({ TRUST_PROXY: "true" }));
+    expect(getConfig().trustProxy).toBe(true);
+
+    setEnv(baseEnv({ TRUST_PROXY: "false" }));
+    expect(getConfig().trustProxy).toBe(false);
+
+    setEnv(baseEnv({ TRUST_PROXY: "yes" }));
+    expect(captureConfigError().issues.join("\n")).toContain("TRUST_PROXY");
   });
 
   it("does not require or read legacy OpenAI settings", () => {

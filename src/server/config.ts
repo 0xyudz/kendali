@@ -37,6 +37,11 @@ export interface AppConfig {
   appUrl: string;
   databaseUrl: string;
   sessionSecret: string;
+  /**
+   * True when a reverse proxy in front of Kendali overwrites the
+   * `X-Forwarded-For` header, making its left-most entry trustworthy.
+   */
+  trustProxy: boolean;
   stellar: StellarConfig;
   openrouter: OpenRouterConfig;
   limits: {
@@ -148,6 +153,10 @@ const envSchema = z.object({
     .default(OPENROUTER_DEFAULT_MODEL),
   AI_RATE_LIMIT_PER_HOUR: z.coerce.number().int().positive().max(10_000).default(20),
   AGENT_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().positive().max(10_000).default(30),
+  TRUST_PROXY: z
+    .enum(["true", "false"])
+    .default("false")
+    .transform((value) => value === "true"),
 });
 
 function emptyToUndefined(value: string | undefined): string | undefined {
@@ -228,6 +237,7 @@ function buildConfig(env: NodeJS.ProcessEnv): AppConfig {
     appUrl: data.APP_URL.replace(/\/+$/, ""),
     databaseUrl: data.DATABASE_URL,
     sessionSecret: data.SESSION_SECRET,
+    trustProxy: data.TRUST_PROXY,
     stellar: {
       network,
       rpcUrl: rpcUrl as string,

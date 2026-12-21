@@ -190,8 +190,62 @@ export function requireSameOrigin(request: NextRequest): void {
   }
 }
 
+const IPV4_PATTERN = /^(?:\d{1,3}\.){3}\d{1,3}$/;
+const IPV6_PATTERN = /^[0-9a-fA-F:]+$/;
+
+function normalizeIp(value: string | null | undefined): string | null {
+  if (!value) return null;
+  let candidate = value.trim();
+  if (candidate.length === 0) return null;
+  // Strip IPv4-mapped IPv6 prefix (::ffff:203.0.113.5) and any port suffix.
+  if (candidate.startsWith("::ffff:")) candidate = candidate.slice("::ffff:".length);
+  const bracketed = /^\[([^\]]+)\](?::\d+)?$/.exec(candidate);
+  if (bracketed) candidate = bracketed[1];
+  else if (IPV4_PATTERN.test(candidate) && candidate.includes(":")) {
+    candidate = candidate.split(":")[0];
+  }
+  if (IPV4_PATTERN.test(candidate)) {
+    return candidate.split(".").every((part) => Number(part) <= 255) ? candidate : null;
+  }
+  if (candidate.includes(":") && IPV6_PATTERN.test(candidate)) return candidate.toLowerCase();
+  return null;
+}
+
+/**
+ * Best-effort client address for rate limiting.
+ *
+ * Next.js fills `x-forwarded-for` from the socket address only when the header
+ * is absent, so a client-supplied header can carry any value. Only the hop
+ * closest to this server is trusted unless `TRUST_PROXY=true` explicitly
+ * declares that a reverse proxy overwrites the header. Values are validated as
+ * IP addresses so a forged header can never become an arbitrary cache key.
+ */
 export function clientIp(request: NextRequest): string {
-  const forwarded = request.headers.get("x-forwarded-for");
-  if (forwarded) return forwarded.split(",")[0]?.trim() || "unknown";
-  return request.headers.get("x-real-ip") ?? "local";
+  return clientIpFromHeaderValues(
+    request.headers.get("x-forwarded-for"),
+    request.headers.get("x-real-ip"),
+  );
+}
+
+/**
+ * Same logic as {@link clientIp}, for callers that only have a header lookup
+ * (for example server components reading `next/headers`).
+ */
+export function clientIpFromHeaderValues(
+  forwardedFor: string | null | undefined,
+  realIpHeader?: string | null | undefined,
+): string {
+  if (forwardedFor) {
+    const hops = forwardedFor
+      .split(",")
+      .map((hop) => normalizeIp(hop))
+      .filter((hop): hop is string => hop !== null);
+    if (hops.length > 0) {
+      const chosen = getConfig().trustProxy ? hops[0] : hops[hops.length - 1];
+      return chosen;
+    }
+  }
+  const realIp = normalizeIp(realIpHeader);
+  if (realIp) return realIp;
+  return "unknown";
 }

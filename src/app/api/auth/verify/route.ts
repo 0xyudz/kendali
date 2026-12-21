@@ -14,7 +14,7 @@ export const dynamic = "force-dynamic";
 export async function POST(request: NextRequest) {
   return handle(async () => {
     requireSameOrigin(request);
-    enforceRateLimit(`auth-verify:ip:${clientIp(request)}`, 30, 60_000);
+    await enforceRateLimit(`auth-verify:ip:${clientIp(request)}`, 30, 60_000);
     const body = await parseJson(request, authVerifySchema);
     const result = await verifyAuthChallenge(body.challengeId, body.signedXdr);
     const response = ok({ address: result.address });

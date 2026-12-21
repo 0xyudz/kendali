@@ -1,22 +1,33 @@
 import { NextResponse } from "next/server";
 import { getConfig } from "@/server/config";
-import { prisma } from "@/server/db";
+import { ensureSqliteJournalMode, prisma } from "@/server/db";
 import { handle } from "@/server/http";
 import { getRpcServer } from "@/server/stellar/client";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+/**
+ * Liveness/readiness probe. Raw driver and RPC error messages can contain file
+ * paths, hostnames or credentials, so they are logged server-side and replaced
+ * with stable codes in the response.
+ */
 export async function GET() {
   return handle(async () => {
     const config = getConfig();
+
     let databaseOk = false;
     let databaseError: string | null = null;
     try {
+      await ensureSqliteJournalMode();
       await prisma.$queryRaw`SELECT 1`;
       databaseOk = true;
     } catch (error) {
-      databaseError = error instanceof Error ? error.message : "Database unavailable";
+      console.error(
+        "[kendali] health: database check failed:",
+        error instanceof Error ? error.message : "unknown error",
+      );
+      databaseError = "DATABASE_UNAVAILABLE";
     }
 
     let rpcOk = false;
@@ -26,9 +37,13 @@ export async function GET() {
       const health = await getRpcServer().getHealth();
       rpcOk = health.status === "healthy";
       latestLedger = health.latestLedger ?? null;
-      if (!rpcOk) rpcError = `RPC status: ${health.status}`;
+      if (!rpcOk) rpcError = "RPC_UNHEALTHY";
     } catch (error) {
-      rpcError = error instanceof Error ? error.message : "RPC unavailable";
+      console.error(
+        "[kendali] health: RPC check failed:",
+        error instanceof Error ? error.message : "unknown error",
+      );
+      rpcError = "RPC_UNAVAILABLE";
     }
 
     const healthy = databaseOk && rpcOk;
