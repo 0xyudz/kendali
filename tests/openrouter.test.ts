@@ -155,11 +155,100 @@ describe("OpenRouterProvider requests", () => {
     });
     expect(body.max_output_tokens).toBe(4096);
     expect(body.provider).toEqual({ require_parameters: true });
+    expect(body.reasoning).toEqual({ enabled: false });
     expect(body).not.toHaveProperty("store");
     expect(body).not.toHaveProperty("previous_response_id");
     expect(body).not.toHaveProperty("stream");
     expect(body).not.toHaveProperty("plugins");
     expect(String(init.body)).not.toContain(API_KEY);
+  });
+
+  it("retries once without reasoning when the model mandates reasoning", async () => {
+    const text = JSON.stringify({ total: "1250.50" });
+    let call = 0;
+    const { impl, calls } = makeFetch(() => {
+      call += 1;
+      if (call === 1) {
+        return jsonResponse(
+          {
+            error: {
+              code: 400,
+              message: "Reasoning is mandatory for this endpoint and cannot be disabled.",
+            },
+          },
+          400,
+        );
+      }
+      return jsonResponse(completedBody(text));
+    });
+
+    const result = await makeProvider(impl).generateStructured(REQUEST);
+
+    expect(result.data).toEqual({ total: "1250.50" });
+    expect(calls).toHaveLength(2);
+    const firstBody = parseBody(calls[0].init);
+    const secondBody = parseBody(calls[1].init);
+    expect(firstBody.reasoning).toEqual({ enabled: false });
+    expect(secondBody).not.toHaveProperty("reasoning");
+    // Everything else is identical: same model, schema, and token budget.
+    expect(secondBody.model).toBe(firstBody.model);
+    expect(secondBody.text).toEqual(firstBody.text);
+    expect(secondBody.max_output_tokens).toBe(firstBody.max_output_tokens);
+    expect(secondBody.provider).toEqual(firstBody.provider);
+  });
+
+  it("does not retry unrelated 400 errors", async () => {
+    const { impl, calls } = makeFetch(() =>
+      jsonResponse({ error: { code: 400, message: "Invalid image data" } }, 400),
+    );
+
+    const error = await captureError(makeProvider(impl).generateStructured(REQUEST));
+
+    expect(calls).toHaveLength(1);
+    expect(error.kind).toBe("unsupported_input");
+    expect(error.httpStatus).toBe(400);
+  });
+
+  it("does not retry a reasoning 400 more than once", async () => {
+    const { impl, calls } = makeFetch(() =>
+      jsonResponse(
+        { error: { code: 400, message: "Reasoning is mandatory for this endpoint." } },
+        400,
+      ),
+    );
+
+    const error = await captureError(makeProvider(impl).generateStructured(REQUEST));
+
+    expect(calls).toHaveLength(2);
+    expect(error.kind).toBe("invalid_request");
+    expect(error.httpStatus).toBe(400);
+  });
+
+  it("attaches upstream provider detail from error.metadata to server-side diagnostics", async () => {
+    const { impl } = makeFetch(() =>
+      jsonResponse(
+        {
+          error: {
+            code: 503,
+            message: "Provider returned error",
+            metadata: {
+              provider_name: "Nvidia",
+              raw: JSON.stringify({
+                error: { message: "content safety screening is temporarily unavailable" },
+              }),
+            },
+          },
+        },
+        503,
+      ),
+    );
+
+    const error = await captureError(makeProvider(impl).generateStructured(REQUEST));
+
+    expect(error.kind).toBe("overloaded");
+    expect(error.providerMessage).toBe(
+      "Provider returned error (Nvidia: content safety screening is temporarily unavailable)",
+    );
   });
 
   it("uses output_text and falls back to the requested model when the response omits model", async () => {

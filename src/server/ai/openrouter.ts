@@ -9,7 +9,10 @@ import {
 } from "./provider";
 
 const OPENROUTER_TITLE = "Kendali";
-const DEFAULT_TIMEOUT_MS = 60_000;
+// Reasoning is disabled by default (see buildPayload), so a normal extraction
+// finishes in a few seconds. Pinned models with mandatory reasoning still run
+// with their own budget and can take 30-60s before emitting the JSON answer.
+const DEFAULT_TIMEOUT_MS = 90_000;
 const MAX_PROVIDER_MESSAGE_CHARS = 200;
 const MAX_RETRY_AFTER_SECONDS = 86_400;
 
@@ -208,6 +211,36 @@ function classifyProviderError(httpStatus: number | undefined, info: OpenRouterE
   return "provider_error";
 }
 
+/**
+ * OpenRouter wraps upstream failures in `error.metadata.raw` (a JSON string)
+ * and names the upstream provider in `error.metadata.provider_name`. Both are
+ * safe diagnostics (no prompt or invoice content) and make free-tier outages
+ * distinguishable in server logs.
+ */
+function extractUpstreamDetail(record: Record<string, unknown> | null): string | undefined {
+  if (!record) return undefined;
+  const errorObj = isRecord(record.error) ? record.error : null;
+  const metadata = errorObj && isRecord(errorObj.metadata) ? errorObj.metadata : null;
+  if (!metadata) return undefined;
+  const providerName =
+    typeof metadata.provider_name === "string" && metadata.provider_name.trim().length > 0
+      ? metadata.provider_name.trim()
+      : undefined;
+  let rawMessage: string | undefined;
+  if (typeof metadata.raw === "string") {
+    try {
+      const rawParsed: unknown = JSON.parse(metadata.raw);
+      if (isRecord(rawParsed) && isRecord(rawParsed.error) && typeof rawParsed.error.message === "string") {
+        rawMessage = rawParsed.error.message;
+      }
+    } catch {
+      // `raw` is not always JSON; fall through to the generic message.
+    }
+  }
+  if (!rawMessage) return providerName;
+  return providerName ? `${providerName}: ${rawMessage}` : rawMessage;
+}
+
 function extractOutputText(record: Record<string, unknown>): string | null {
   if (typeof record.output_text === "string" && record.output_text.trim().length > 0) {
     return record.output_text;
@@ -274,7 +307,10 @@ export class OpenRouterProvider implements AiProvider {
     return new AiProviderError(kind, message, { ...options, requestedModel: this.model });
   }
 
-  private buildPayload(request: AiStructuredRequest): Record<string, unknown> {
+  private buildPayload(
+    request: AiStructuredRequest,
+    includeReasoning: boolean,
+  ): Record<string, unknown> {
     const content = request.userParts.map(toOpenRouterContent);
     const includesFile = request.userParts.some((part) => part.type === "file");
     const payload: Record<string, unknown> = {
@@ -293,13 +329,27 @@ export class OpenRouterProvider implements AiProvider {
       // Never route to an endpoint that would silently drop json_schema or image input.
       provider: { require_parameters: true },
     };
+    if (includeReasoning) {
+      // Invoice extraction is a transcription task: reasoning tokens only add
+      // latency (live tests: 5s without vs 42-50s with reasoning) and can
+      // exhaust max_output_tokens. Models that require reasoning reject this
+      // with HTTP 400; generateStructured then retries once without the field.
+      payload.reasoning = { enabled: false };
+    }
     if (includesFile) {
       payload.plugins = [{ id: "file-parser", pdf: { engine: "cloudflare-ai" } }];
     }
     return payload;
   }
 
-  async generateStructured(request: AiStructuredRequest): Promise<AiStructuredResult> {
+  private async send(payload: Record<string, unknown>): Promise<{
+    response: Response;
+    rawText: string;
+    record: Record<string, unknown> | null;
+    parsedBody: boolean;
+    info: OpenRouterErrorInfo;
+    retryAfterSeconds: number | undefined;
+  }> {
     const headers: Record<string, string> = {
       Authorization: `Bearer ${this.apiKey}`,
       "Content-Type": "application/json",
@@ -312,7 +362,7 @@ export class OpenRouterProvider implements AiProvider {
       response = await this.fetchImpl(`${this.baseUrl}/responses`, {
         method: "POST",
         headers,
-        body: JSON.stringify(this.buildPayload(request)),
+        body: JSON.stringify(payload),
         signal: AbortSignal.timeout(this.timeoutMs),
         cache: "no-store",
       });
@@ -346,15 +396,42 @@ export class OpenRouterProvider implements AiProvider {
       }
     }
     const record = isRecord(data) ? data : null;
-    const info = extractErrorInfo(record);
-    const retryAfterSeconds = parseRetryAfterSeconds(response.headers);
+    return {
+      response,
+      rawText,
+      record,
+      parsedBody,
+      info: extractErrorInfo(record),
+      retryAfterSeconds: parseRetryAfterSeconds(response.headers),
+    };
+  }
+
+  async generateStructured(request: AiStructuredRequest): Promise<AiStructuredResult> {
+    let result = await this.send(this.buildPayload(request, true));
+
+    // Some free models (for example z-ai/glm-5.3:free) mandate reasoning and
+    // reject `reasoning.enabled: false` with HTTP 400. Retry once with the same
+    // model and schema but no reasoning override instead of failing the request.
+    if (
+      !result.response.ok &&
+      result.response.status === 400 &&
+      /reasoning/i.test(result.info.message ?? "")
+    ) {
+      result = await this.send(this.buildPayload(request, false));
+    }
+
+    const { response, rawText, record, parsedBody, info, retryAfterSeconds } = result;
+    const upstreamDetail = extractUpstreamDetail(record);
 
     if (!response.ok) {
       const kind = classifyProviderError(response.status, info);
-      throw this.fail(kind, info.message ?? `OpenRouter returned HTTP ${response.status}.`, {
+      const message = info.message ?? `OpenRouter returned HTTP ${response.status}.`;
+      throw this.fail(kind, message, {
         httpStatus: response.status,
         providerErrorType: info.errorType,
-        providerMessage: sanitizeProviderMessage(info.message ?? rawText),
+        providerMessage: sanitizeProviderMessage(
+          upstreamDetail ? `${message} (${upstreamDetail})` : message || rawText,
+        ),
         retryAfterSeconds,
       });
     }
@@ -368,9 +445,12 @@ export class OpenRouterProvider implements AiProvider {
     // OpenRouter can report provider failures inside a 200 body.
     if (record.error != null || record.status === "failed") {
       const kind = classifyProviderError(undefined, info);
-      throw this.fail(kind, info.message ?? "OpenRouter reported an error.", {
+      const message = info.message ?? "OpenRouter reported an error.";
+      throw this.fail(kind, message, {
         providerErrorType: info.errorType,
-        providerMessage: sanitizeProviderMessage(info.message),
+        providerMessage: sanitizeProviderMessage(
+          upstreamDetail ? `${message} (${upstreamDetail})` : message,
+        ),
         retryAfterSeconds,
       });
     }

@@ -214,7 +214,7 @@ describe("extractInvoice", () => {
     expect(request.system).toBe(EXTRACTION_INSTRUCTIONS);
     expect(request.schemaName).toBe("invoice_extraction");
     expect(request.jsonSchema).toBe(INVOICE_JSON_SCHEMA);
-    expect(request.maxOutputTokens).toBe(4096);
+    expect(request.maxOutputTokens).toBe(16_384);
     expect(request.userParts).toHaveLength(1);
     const part = request.userParts[0];
     expect(part.type).toBe("text");

@@ -13,7 +13,11 @@ import { AppError, badRequest, serviceUnavailable, unprocessable } from "../http
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const MAX_TEXT_CHARS = 50_000;
-const MAX_OUTPUT_TOKENS = 4096;
+// Free OpenRouter models are often reasoning models, and reasoning tokens count
+// against max_output_tokens (OpenRouter docs). A 4k budget was consumed entirely
+// by reasoning in live testing (status "incomplete", no visible output); 16k
+// leaves room for reasoning plus the ~700-token invoice JSON.
+const MAX_OUTPUT_TOKENS = 16_384;
 const ALLOWED_MIME_TYPES = new Set([
   "image/png",
   "image/jpeg",
