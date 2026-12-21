@@ -1,6 +1,9 @@
 use super::*;
 use soroban_sdk::{
-    testutils::{Address as _, Ledger},
+    testutils::{
+        storage::{Instance as _, Persistent as _},
+        Address as _, Ledger,
+    },
     token::{StellarAssetClient, TokenClient},
     Env, Vec,
 };
@@ -640,6 +643,180 @@ fn allocation_requires_rules_and_sufficient_balance() {
         &reference(&fixture.env, 26),
     );
     assert_eq!(too_much, Err(Ok(Error::InsufficientBalance)));
+}
+
+#[test]
+fn allocation_rules_reject_the_treasury_as_a_destination() {
+    let fixture = setup();
+    let client = KendaliTreasuryClient::new(&fixture.env, &fixture.treasury);
+    let other = Address::generate(&fixture.env);
+
+    let self_rules = Vec::from_array(
+        &fixture.env,
+        [
+            AllocationRule {
+                label: description(&fixture.env, "Treasury"),
+                destination: fixture.treasury.clone(),
+                bps: 5000,
+            },
+            AllocationRule {
+                label: description(&fixture.env, "Operations"),
+                destination: other.clone(),
+                bps: 5000,
+            },
+        ],
+    );
+    assert_eq!(
+        client.try_set_allocation_rules(&self_rules),
+        Err(Ok(Error::InvalidAllocation))
+    );
+
+    // A pre-existing (legacy) rule set that points at the treasury must also
+    // fail at execution time, not silently burn the share.
+    let legacy_rules = Vec::from_array(
+        &fixture.env,
+        [
+            AllocationRule {
+                label: description(&fixture.env, "Treasury"),
+                destination: fixture.treasury.clone(),
+                bps: 5000,
+            },
+            AllocationRule {
+                label: description(&fixture.env, "Operations"),
+                destination: other,
+                bps: 5000,
+            },
+        ],
+    );
+    fixture.env.as_contract(&fixture.treasury, || {
+        fixture
+            .env
+            .storage()
+            .instance()
+            .set(&DataKey::AllocationRules, &legacy_rules);
+    });
+    fund(&fixture, 10_0000000);
+
+    let executed = client.try_execute_allocation(
+        &1_0000000,
+        &reference(&fixture.env, 51),
+    );
+    assert_eq!(executed, Err(Ok(Error::InvalidAllocation)));
+}
+
+#[test]
+fn executed_reference_ttl_is_renewed_by_the_keeper_entrypoint() {
+    let fixture = setup();
+    let client = KendaliTreasuryClient::new(&fixture.env, &fixture.treasury);
+    configure_default(&client, &fixture);
+    fund(&fixture, 10_0000000);
+
+    let recipient = Address::generate(&fixture.env);
+    let payment_ref = reference(&fixture.env, 41);
+    client.pay(
+        &fixture.owner,
+        &recipient,
+        &1_0000000,
+        &description(&fixture.env, "First payment"),
+        &payment_ref,
+    );
+
+    let ref_key = DataKey::ExecutedRef(payment_ref.clone());
+    // Advance the ledger far enough that the entry's TTL is still positive but
+    // inside the renewal threshold.
+    let initial_ttl = fixture.env.as_contract(&fixture.treasury, || {
+        fixture.env.storage().persistent().get_ttl(&ref_key)
+    });
+    assert!(initial_ttl > REF_TTL_THRESHOLD);
+
+    let advance_to = initial_ttl - REF_TTL_THRESHOLD + 1;
+    fixture
+        .env
+        .ledger()
+        .set_sequence_number(fixture.env.ledger().sequence() + advance_to);
+
+    let mut refs = Vec::new(&fixture.env);
+    refs.push_back(payment_ref.clone());
+    // A reference that was never executed must be skipped without panicking.
+    refs.push_back(reference(&fixture.env, 99));
+    client.renew_executed_refs(&refs);
+
+    let renewed_ttl = fixture.env.as_contract(&fixture.treasury, || {
+        fixture.env.storage().persistent().get_ttl(&ref_key)
+    });
+    assert!(
+        renewed_ttl > REF_TTL_THRESHOLD,
+        "expected the reference TTL to be renewed, got {renewed_ttl}"
+    );
+}
+
+#[test]
+fn a_replayed_reference_stays_blocked_after_ttl_renewal() {
+    let fixture = setup();
+    let client = KendaliTreasuryClient::new(&fixture.env, &fixture.treasury);
+    configure_default(&client, &fixture);
+    fund(&fixture, 10_0000000);
+
+    let recipient = Address::generate(&fixture.env);
+    let payment_ref = reference(&fixture.env, 42);
+    client.pay(
+        &fixture.owner,
+        &recipient,
+        &1_0000000,
+        &description(&fixture.env, "First payment"),
+        &payment_ref,
+    );
+
+    let ref_key = DataKey::ExecutedRef(payment_ref.clone());
+    let initial_ttl = fixture.env.as_contract(&fixture.treasury, || {
+        fixture.env.storage().persistent().get_ttl(&ref_key)
+    });
+    let advance_to = initial_ttl - REF_TTL_THRESHOLD + 1;
+    fixture
+        .env
+        .ledger()
+        .set_sequence_number(fixture.env.ledger().sequence() + advance_to);
+
+    let mut refs = Vec::new(&fixture.env);
+    refs.push_back(payment_ref.clone());
+    client.renew_executed_refs(&refs);
+
+    let duplicate = client.try_pay(
+        &fixture.owner,
+        &recipient,
+        &1_0000000,
+        &description(&fixture.env, "Replay"),
+        &payment_ref,
+    );
+    assert_eq!(duplicate, Err(Ok(Error::DuplicatePayment)));
+    let renewed_ttl = fixture.env.as_contract(&fixture.treasury, || {
+        fixture.env.storage().persistent().get_ttl(&ref_key)
+    });
+    assert!(renewed_ttl > REF_TTL_THRESHOLD);
+}
+
+#[test]
+fn instance_ttl_can_be_extended_by_anyone() {
+    let fixture = setup();
+    let client = KendaliTreasuryClient::new(&fixture.env, &fixture.treasury);
+
+    let initial_ttl = fixture.env.as_contract(&fixture.treasury, || {
+        fixture.env.storage().instance().get_ttl()
+    });
+    let advance_to = initial_ttl - INSTANCE_TTL_THRESHOLD + 1;
+    fixture
+        .env
+        .ledger()
+        .set_sequence_number(fixture.env.ledger().sequence() + advance_to);
+
+    client.extend_instance_ttl();
+    let renewed_ttl = fixture.env.as_contract(&fixture.treasury, || {
+        fixture.env.storage().instance().get_ttl()
+    });
+    assert!(
+        renewed_ttl > INSTANCE_TTL_THRESHOLD,
+        "expected the instance TTL to be extended, got {renewed_ttl}"
+    );
 }
 
 #[test]

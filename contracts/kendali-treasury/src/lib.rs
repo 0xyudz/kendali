@@ -400,7 +400,7 @@ impl KendaliTreasury {
         let owner = read_owner(&env);
         owner.require_auth();
         bump_instance(&env);
-        validate_allocation_rules(&rules)?;
+        validate_allocation_rules(&env, &rules)?;
         env.storage()
             .instance()
             .set(&DataKey::AllocationRules, &rules);
@@ -440,7 +440,7 @@ impl KendaliTreasury {
         if rules.is_empty() {
             return Err(Error::NoAllocationRules);
         }
-        validate_allocation_rules(&rules)?;
+        validate_allocation_rules(&env, &rules)?;
 
         let ref_key = DataKey::ExecutedRef(allocation_ref.clone());
         if env.storage().persistent().has(&ref_key) {
@@ -526,6 +526,32 @@ impl KendaliTreasury {
         env.storage()
             .persistent()
             .has(&DataKey::ExecutedRef(reference))
+    }
+
+    /// Permissionless keeper entrypoint: extends the contract instance TTL so a
+    /// treasury that sits idle for a long time is not archived by the network.
+    /// It moves no funds and changes no policy, so it needs no authorization.
+    pub fn extend_instance_ttl(env: Env) {
+        bump_instance(&env);
+    }
+
+    /// Permissionless keeper entrypoint that renews the replay-protection TTL of
+    /// already-executed references.
+    ///
+    /// A `pay` / `execute_allocation` replay check can never renew these entries
+    /// itself: the host rolls back every storage change made by an invocation
+    /// that returns an error, so extending the TTL while rejecting a duplicate
+    /// would not persist. This entrypoint succeeds, so the extension is stored.
+    /// References that do not exist are skipped, so it is always safe to call.
+    pub fn renew_executed_refs(env: Env, references: Vec<Bytes>) {
+        bump_instance(&env);
+        let storage = env.storage().persistent();
+        for reference in references.iter() {
+            let key = DataKey::ExecutedRef(reference);
+            if storage.has(&key) {
+                storage.extend_ttl(&key, REF_TTL_THRESHOLD, REF_TTL_EXTEND_TO);
+            }
+        }
     }
 
     pub fn get_balance(env: Env) -> i128 {
@@ -654,11 +680,12 @@ fn validate_policy(
     Ok(())
 }
 
-fn validate_allocation_rules(rules: &Vec<AllocationRule>) -> Result<(), Error> {
+fn validate_allocation_rules(env: &Env, rules: &Vec<AllocationRule>) -> Result<(), Error> {
     if rules.is_empty() || rules.len() > MAX_ALLOCATION_RULES {
         return Err(Error::InvalidAllocation);
     }
 
+    let contract_address = env.current_contract_address();
     let mut total_bps: u32 = 0;
     for index in 0..rules.len() {
         let rule = rules.get(index).unwrap();
@@ -666,6 +693,11 @@ fn validate_allocation_rules(rules: &Vec<AllocationRule>) -> Result<(), Error> {
             return Err(Error::InvalidAllocation);
         }
         if rule.bps == 0 || rule.bps > BPS_DENOMINATOR {
+            return Err(Error::InvalidAllocation);
+        }
+        // A rule that pays the treasury itself would silently burn the share
+        // (and skew the split), so it is rejected on-chain, not only in the app.
+        if rule.destination == contract_address {
             return Err(Error::InvalidAllocation);
         }
         total_bps += rule.bps;

@@ -14,6 +14,7 @@ const INSTANCE_TTL_EXTEND_TO: u32 = 518_400;
 pub enum Error {
     SaltAlreadyUsed = 1,
     InvalidWasmHash = 2,
+    TreasuryAlreadyExists = 3,
 }
 
 #[contracttype]
@@ -22,6 +23,9 @@ pub enum DataKey {
     Admin,
     TreasuryWasm,
     Treasury(BytesN<32>),
+    /// One treasury per owner. Enforced here so a second deployment for the
+    /// same owner can never succeed, even if the app's checks are bypassed.
+    OwnerTreasury(Address),
 }
 
 #[contract]
@@ -56,6 +60,11 @@ impl KendaliFactory {
         owner.require_auth();
         bump_instance(&env);
 
+        let owner_key = DataKey::OwnerTreasury(owner.clone());
+        if env.storage().instance().has(&owner_key) {
+            panic_with_error!(&env, Error::TreasuryAlreadyExists);
+        }
+
         let salt_key = DataKey::Treasury(salt.clone());
         if env.storage().instance().has(&salt_key) {
             panic_with_error!(&env, Error::SaltAlreadyUsed);
@@ -86,6 +95,7 @@ impl KendaliFactory {
         );
 
         env.storage().instance().set(&salt_key, &treasury_address);
+        env.storage().instance().set(&owner_key, &treasury_address);
         env.events().publish(
             (symbol_short!("create"), owner),
             (salt, treasury_address.clone()),
@@ -96,6 +106,10 @@ impl KendaliFactory {
 
     pub fn get_treasury(env: Env, salt: BytesN<32>) -> Option<Address> {
         env.storage().instance().get(&DataKey::Treasury(salt))
+    }
+
+    pub fn get_treasury_for_owner(env: Env, owner: Address) -> Option<Address> {
+        env.storage().instance().get(&DataKey::OwnerTreasury(owner))
     }
 
     pub fn get_admin(env: Env) -> Address {
