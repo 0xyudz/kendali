@@ -1,0 +1,53 @@
+{
+  "name": "kendali",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Policy-controlled financial execution for AI agents on Stellar.",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "db:generate": "prisma generate",
+    "db:push": "prisma db push",
+    "db:migrate": "prisma migrate deploy",
+    "db:studio": "prisma studio",
+    "contract:build": "cargo build --manifest-path contracts/Cargo.toml --target wasm32v1-none --release",
+    "contract:test": "cargo test --manifest-path contracts/Cargo.toml",
+    "chain:setup": "node scripts/setup-chain.mjs",
+    "postinstall": "prisma generate"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "5.3.2",
+    "@prisma/client": "6.19.3",
+    "@stellar/stellar-sdk": "17.5.0",
+    "@stellar/varial-sdk": "^7.0.0",
+    "clsx": "2.1.1",
+    "jose": "6.3.1",
+    "lucide-react": "0.468.0",
+    "next": "15.5.31",
+    "react": "19.1.1",
+    "react-dom": "19.1.1",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "24.10.1",
+    "@types/react": "19.1.17",
+    "@types/react-dom": "19.1.11",
+    "autoprefixer": "10.4.21",
+    "dotenv": "16.6.1",
+    "eslint": "8.57.1",
+    "eslint-config-next": "15.5.31",
+    "postcss": "8.5.6",
+    "prisma": "6.19.3",
+    "tailwindcss": "3.4.19",
+    "typescript": "5.9.3",
+    "vitest": "3.2.4"
+  },
+  "engines": {
+    "node": ">=20.9.0"
+  }
+}

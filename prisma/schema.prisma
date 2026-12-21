@@ -1,0 +1,235 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  address    String   @id
+  createdAt  DateTime @default(now())
+  lastSeenAt DateTime @default(now())
+
+  treasury   Treasury?
+  challenges AuthChallenge[]
+}
+
+model AuthChallenge {
+  id         String    @id @default(cuid())
+  address    String
+  nonce      String    @unique
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  user User @relation(fields: [address], references: [address], onDelete: Cascade)
+
+  @@index([address])
+  @@index([expiresAt])
+}
+
+model Treasury {
+  id              String   @id @default(cuid())
+  ownerAddress    String   @unique
+  contractId      String   @unique
+  assetCode       String
+  assetIssuer     String?
+  assetContractId String
+  network         String
+  createdAt       DateTime @default(now())
+
+  owner            User              @relation(fields: [ownerAddress], references: [address], onDelete: Cascade)
+  policyVersions   PolicyVersion[]
+  payments         Payment[]
+  activities       Activity[]
+  agents           Agent[]
+  allocationRules  AllocationRuleSet[]
+  allocationRuns   AllocationRun[]
+  preparedActions  PreparedAction[]
+  receipts         Receipt[]
+}
+
+model PolicyVersion {
+  id                String   @id @default(cuid())
+  treasuryId        String
+  version           Int
+  perTxLimit        String
+  dailyLimit        String
+  approvalThreshold String
+  startHour         Int
+  endHour           Int
+  allowedRecipients String
+  active            Boolean
+  paused            Boolean  @default(false)
+  txHash            String?
+  createdBy         String
+  createdAt         DateTime @default(now())
+
+  treasury Treasury @relation(fields: [treasuryId], references: [id], onDelete: Cascade)
+
+  @@unique([treasuryId, version])
+  @@index([treasuryId, createdAt])
+}
+
+model Payment {
+  id                String    @id @default(cuid())
+  treasuryId        String
+  onchainRef        String    @unique
+  recipient         String
+  amount            String
+  assetCode         String
+  description       String
+  status            String
+  source            String
+  createdByAddress  String
+  agentId           String?
+  idempotencyKey    String?   @unique
+  invoiceReference  String?
+  policySnapshot    String?
+  txHash            String?   @unique
+  failureReason     String?
+  approvedAt        DateTime?
+  submittedAt       DateTime?
+  executedAt        DateTime?
+  expiresAt         DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  treasury Treasury  @relation(fields: [treasuryId], references: [id], onDelete: Cascade)
+  agent    Agent?    @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  receipt  Receipt?
+
+  @@index([treasuryId, status])
+  @@index([treasuryId, createdAt])
+}
+
+model Activity {
+  id           String   @id @default(cuid())
+  treasuryId   String
+  type         String
+  amount       String
+  assetCode    String
+  counterparty String
+  txHash       String   @unique
+  status       String
+  occurredAt   DateTime @default(now())
+  metadata     String?
+
+  treasury Treasury @relation(fields: [treasuryId], references: [id], onDelete: Cascade)
+  receipt  Receipt?
+
+  @@index([treasuryId, occurredAt])
+}
+
+model Receipt {
+  id          String    @id @default(cuid())
+  treasuryId  String
+  paymentId   String?   @unique
+  activityId  String?   @unique
+  txHash      String    @unique
+  ledger      Int?
+  sender      String
+  recipient   String
+  amount      String
+  assetCode   String
+  memo        String?
+  status      String
+  metadata    String?
+  shareToken  String?   @unique
+  verifiedAt  DateTime?
+  createdAt   DateTime  @default(now())
+
+  treasury Treasury  @relation(fields: [treasuryId], references: [id], onDelete: Cascade)
+  payment  Payment?  @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  activity Activity? @relation(fields: [activityId], references: [id], onDelete: SetNull)
+
+  @@index([treasuryId, createdAt])
+}
+
+model Agent {
+  id              String    @id @default(cuid())
+  treasuryId      String
+  name            String
+  stellarAddress  String
+  apiKeyHash      String    @unique
+  status          String
+  perTxLimit      String
+  dailyLimit      String
+  canExecute      Boolean   @default(false)
+  canAllocate     Boolean   @default(false)
+  lastUsedAt      DateTime?
+  activatedAt     DateTime?
+  revokedAt       DateTime?
+  txHash          String?
+  createdAt       DateTime  @default(now())
+
+  treasury   Treasury   @relation(fields: [treasuryId], references: [id], onDelete: Cascade)
+  payments   Payment[]
+
+  @@unique([treasuryId, stellarAddress])
+  @@index([treasuryId, status])
+}
+
+model AllocationRuleSet {
+  id         String   @id @default(cuid())
+  treasuryId String
+  version    Int
+  rules      String
+  active     Boolean  @default(true)
+  txHash     String?
+  createdBy  String
+  createdAt  DateTime @default(now())
+
+  treasury Treasury        @relation(fields: [treasuryId], references: [id], onDelete: Cascade)
+  runs     AllocationRun[]
+
+  @@unique([treasuryId, version])
+  @@index([treasuryId, createdAt])
+}
+
+model AllocationRun {
+  id            String    @id @default(cuid())
+  treasuryId    String
+  ruleSetId     String
+  onchainRef    String    @unique
+  totalAmount   String
+  assetCode     String
+  distributions String
+  status        String
+  txHash        String?   @unique
+  failureReason String?
+  createdAt     DateTime  @default(now())
+  confirmedAt   DateTime?
+
+  treasury Treasury        @relation(fields: [treasuryId], references: [id], onDelete: Cascade)
+  ruleSet  AllocationRuleSet @relation(fields: [ruleSetId], references: [id], onDelete: Cascade)
+
+  @@index([treasuryId, createdAt])
+}
+
+model PreparedAction {
+  id          String    @id @default(cuid())
+  treasuryId  String?
+  ownerAddress String
+  agentId     String?
+  kind        String
+  payload     String
+  xdr         String
+  hash        String    @unique
+  network     String
+  status      String    @default("PREPARED")
+  txHash      String?
+  error       String?
+  expiresAt   DateTime
+  createdAt   DateTime  @default(now())
+  submittedAt DateTime?
+  confirmedAt DateTime?
+
+  treasury Treasury? @relation(fields: [treasuryId], references: [id], onDelete: Cascade)
+
+  @@index([ownerAddress, status])
+  @@index([status, expiresAt])
+  @@index([treasuryId, kind])
+}

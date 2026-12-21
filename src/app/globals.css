@@ -1,0 +1,96 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    color-scheme: light;
+  }
+
+  html {
+    -webkit-text-size-adjust: 100%;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    @apply bg-canvas-soft font-sans text-ink antialiased;
+    font-feature-settings: "calt";
+  }
+
+  ::selection {
+    background: #9fe870;
+    color: #0e0f0c;
+  }
+
+  :focus-visible {
+    outline: 2px solid #0e0f0c;
+    outline-offset: 2px;
+  }
+
+  a,
+  button,
+  input,
+  select,
+  textarea {
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+@layer components {
+  .text-input {
+    @apply w-full rounded-md border border-ink bg-canvas px-4 py-3 text-base leading-6 text-ink placeholder:text-mute transition-shadow disabled:cursor-not-allowed disabled:bg-canvas-soft disabled:text-body;
+  }
+
+  .text-input:focus {
+    @apply outline-none ring-2 ring-ink ring-offset-1 ring-offset-canvas;
+  }
+
+  .text-input[aria-invalid="true"] {
+    @apply border-negative;
+  }
+
+  .field-label {
+    @apply mb-2 block text-sm font-semibold leading-5 text-ink;
+  }
+
+  .field-hint {
+    @apply mt-1.5 text-xs leading-4 text-body;
+  }
+
+  .field-error {
+    @apply mt-1.5 text-xs font-semibold leading-4 text-negative-darkest;
+  }
+
+  .eyebrow {
+    @apply text-xs font-semibold uppercase leading-4 tracking-[0.14em] text-body;
+  }
+
+  .display-hero {
+    @apply font-display font-black tracking-[-0.035em] text-ink;
+  }
+
+  .section-title {
+    @apply font-display text-[28px] font-semibold leading-9 tracking-[-0.02em] text-ink sm:text-[32px];
+  }
+
+  .card-title {
+    @apply font-display text-xl font-semibold leading-7 tracking-[-0.01em] text-ink;
+  }
+
+  .divider {
+    @apply border-t border-ink/10;
+  }
+
+  .code-block {
+    @apply overflow-x-auto rounded-md bg-ink p-4 font-mono text-xs leading-6 text-canvas-soft;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+}
