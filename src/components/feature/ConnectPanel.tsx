@@ -1,9 +1,9 @@
 "use client";
 
-import { ArrowRight, CheckCircle2, LogOut, ShieldCheck, Wallet } from "lucide-react";
+import { ArrowRight, CheckCircle2, LogOut, ShieldCheck, Sparkles, Wallet } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Alert } from "@/components/ui/Alert";
 import { Badge } from "@/components/ui/Badge";
 import { Button, buttonClasses } from "@/components/ui/Button";
@@ -11,7 +11,12 @@ import { CopyButton } from "@/components/ui/CopyButton";
 import { apiFetch, ApiError, errorMessage } from "@/lib/api";
 import type { PublicConfigDTO } from "@/lib/dto";
 import { shortenAddress } from "@/lib/format";
-import { connectWallet, signWithWallet } from "@/lib/wallet";
+import {
+  connectDemoWallet,
+  connectWallet,
+  isDemoWalletActive,
+  signWithWallet,
+} from "@/lib/wallet";
 
 interface AuthChallengeResult {
   challengeId: string;
@@ -20,10 +25,11 @@ interface AuthChallengeResult {
   expiresAt: string;
 }
 
-type ConnectStage = "idle" | "connecting" | "signing" | "verifying";
+type ConnectStage = "idle" | "connecting" | "funding" | "signing" | "verifying";
 
 const STAGE_LABEL: Record<Exclude<ConnectStage, "idle">, string> = {
   connecting: "Connecting to your Stellar wallet…",
+  funding: "Creating and funding a testnet demo wallet…",
   signing: "Waiting for your signature on the sign-in challenge…",
   verifying: "Verifying the signature and opening your workspace…",
 };
@@ -41,8 +47,37 @@ export function ConnectPanel({ config, initialAddress }: ConnectPanelProps) {
   const [errorCode, setErrorCode] = useState<string | null>(null);
   const [walletAddress, setWalletAddress] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
+  const [demoActive, setDemoActive] = useState(false);
 
   const busy = stage !== "idle";
+
+  useEffect(() => {
+    setDemoActive(isDemoWalletActive());
+  }, []);
+
+  async function completeSignIn(wallet: { address: string; networkPassphrase: string }) {
+    const challenge = await apiFetch<AuthChallengeResult>("/api/auth/challenge", {
+      method: "POST",
+      body: { address: wallet.address },
+    });
+
+    setStage("signing");
+    const signedXdr = await signWithWallet(challenge.xdr, {
+      networkPassphrase: challenge.networkPassphrase,
+      address: wallet.address,
+    });
+
+    setStage("verifying");
+    const verified = await apiFetch<{ address: string }>("/api/auth/verify", {
+      method: "POST",
+      body: { challengeId: challenge.challengeId, signedXdr },
+    });
+
+    setSignedInAddress(verified.address);
+    setStage("idle");
+    router.push("/treasury");
+    router.refresh();
+  }
 
   async function handleConnect() {
     setError(null);
@@ -61,27 +96,26 @@ export function ConnectPanel({ config, initialAddress }: ConnectPanelProps) {
         return;
       }
 
-      const challenge = await apiFetch<AuthChallengeResult>("/api/auth/challenge", {
-        method: "POST",
-        body: { address: wallet.address },
-      });
-
-      setStage("signing");
-      const signedXdr = await signWithWallet(challenge.xdr, {
-        networkPassphrase: challenge.networkPassphrase,
-        address: wallet.address,
-      });
-
-      setStage("verifying");
-      const verified = await apiFetch<{ address: string }>("/api/auth/verify", {
-        method: "POST",
-        body: { challengeId: challenge.challengeId, signedXdr },
-      });
-
-      setSignedInAddress(verified.address);
+      await completeSignIn(wallet);
+    } catch (caught) {
+      if (caught instanceof ApiError) setErrorCode(caught.code);
+      setError(errorMessage(caught));
       setStage("idle");
-      router.push("/treasury");
-      router.refresh();
+    }
+  }
+
+  async function handleDemoConnect() {
+    setError(null);
+    setErrorCode(null);
+    try {
+      setStage("funding");
+      const wallet = await connectDemoWallet({
+        network: config.network,
+        networkPassphrase: config.networkPassphrase,
+      });
+      setWalletAddress(wallet.address);
+      setDemoActive(true);
+      await completeSignIn(wallet);
     } catch (caught) {
       if (caught instanceof ApiError) setErrorCode(caught.code);
       setError(errorMessage(caught));
@@ -118,7 +152,7 @@ export function ConnectPanel({ config, initialAddress }: ConnectPanelProps) {
               {signedInAddress ? "Wallet connected" : "Connect your wallet"}
             </p>
             <p className="text-sm leading-5 text-body">
-              {signedInAddress ? "You are signed in to Kendali." : "Varial wallet · Stellar"}
+              {signedInAddress ? "You are signed in to Kendali." : "Varial wallet or testnet demo"}
             </p>
           </div>
         </div>
@@ -134,6 +168,11 @@ export function ConnectPanel({ config, initialAddress }: ConnectPanelProps) {
               <CopyButton value={signedInAddress} label="Copy address" />
             </div>
           </div>
+          {demoActive ? (
+            <p className="text-xs leading-5 text-body">
+              Demo wallet · testnet burner stored in this browser. Never use it for real funds.
+            </p>
+          ) : null}
           <div className="flex flex-col gap-3">
             <Link href="/treasury" className={buttonClasses("primary", "md", "w-full")}>
               Open treasury
@@ -155,6 +194,24 @@ export function ConnectPanel({ config, initialAddress }: ConnectPanelProps) {
             {busy ? STAGE_LABEL[stage as Exclude<ConnectStage, "idle">] : "Connect Stellar wallet"}
             {!busy ? <ArrowRight className="h-4 w-4" aria-hidden="true" /> : null}
           </Button>
+          {testnet ? (
+            <>
+              <Button
+                variant="tertiary"
+                className="w-full"
+                onClick={handleDemoConnect}
+                disabled={busy}
+              >
+                Try demo wallet
+                {!busy ? <Sparkles className="h-4 w-4" aria-hidden="true" /> : null}
+              </Button>
+              <p className="text-sm leading-5 text-body">
+                No wallet extension? The demo wallet is a testnet burner created in this browser
+                and funded by Friendbot. It signs real testnet transactions — never use it for real
+                funds.
+              </p>
+            </>
+          ) : null}
           {error ? (
             <Alert tone="error" title="Could not sign in">
               <p>{error}</p>
@@ -195,7 +252,8 @@ export function ConnectPanel({ config, initialAddress }: ConnectPanelProps) {
         <div className="flex items-start gap-2">
           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-positive" aria-hidden="true" />
           <p>
-            No wallet yet? Install the Varial browser extension, switch it to {config.network}, and reload this page.
+            No wallet yet? Install the Varial browser extension and switch it to {config.network},
+            or use the demo wallet above. Both sign real {config.network} transactions.
           </p>
         </div>
       </div>

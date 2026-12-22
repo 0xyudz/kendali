@@ -78,6 +78,8 @@ Prerequisites: Node.js ≥ 20.9, npm. Rust with the `wasm32v1-none` target is on
 
    Open `http://localhost:3000`, connect a Stellar wallet (browser extension via `@stellar/varial-sdk`), and sign in. On testnet, fund an owner account with XLM via Friendbot (`https://friendbot.stellar.org`) and get testnet USDC from `https://faucet.circle.com` (add the USDC trustline first).
 
+   No wallet extension? Choose **Try demo wallet** on the sign-in panel: Kendali creates a testnet burner keypair in this browser, funds it from Friendbot through a rate-limited server route, and signs the same real testnet transactions. The secret stays in the browser's `localStorage` and the feature is hidden outside testnet.
+
    For a production build, run `npm run build && npm start`; `start` applies pending Prisma migrations before serving.
 
 ## Environment variables
@@ -225,6 +227,7 @@ Create a Web Service with build command `npm ci && npm run build`, start command
 - Rate limiting is durable across restarts through SQLite, and SQLite targets a single-instance deployment (WAL mode is enabled at startup).
 - Treasury contract state has a Soroban time-to-live. The Treasury page shows the remaining lifetime and renews it through the permissionless keeper entrypoints; a treasury that is never renewed can be archived by the network until restored.
 - `chain:setup` targets testnet (Friendbot funding); mainnet requires a pre-funded deployer, an explicit `STELLAR_RPC_URL`, and your own factory deployment.
+- The demo wallet is a browser-generated testnet burner stored in `localStorage`; it is for demos only and never for real funds. Each browser gets its own account, so demo visitors never share keys or treasuries.
 - USDC flows require a funded account with a USDC trustline; the verified testnet run covers both XLM and USDC treasuries (see [Verified testnet activity](#verified-testnet-activity)).
 
 ## License

@@ -1,4 +1,6 @@
+import { apiFetch } from "./api";
 import { shortenAddress } from "./format";
+import type { Keypair, Transaction } from "@stellar/stellar-sdk";
 
 export class WalletError extends Error {
   readonly code: string;
@@ -32,6 +34,202 @@ export interface ConnectedWallet {
   address: string;
   network: string;
   networkPassphrase: string;
+}
+
+type WalletProvider = "extension" | "demo";
+
+const TESTNET_PASSPHRASE = "Test SDF Network ; September 2015";
+const DEMO_SECRET_STORAGE_KEY = "kendali.demo.secret.v1";
+const WALLET_PROVIDER_STORAGE_KEY = "kendali.wallet.provider.v1";
+
+type StellarSdk = typeof import("@stellar/stellar-sdk");
+
+function walletStorage(): Storage | null {
+  try {
+    if (typeof window === "undefined") return null;
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Which signer the next transaction should use. The choice survives reloads so
+ * that a demo session can keep signing without reconnecting.
+ */
+function getWalletProvider(): WalletProvider {
+  return walletStorage()?.getItem(WALLET_PROVIDER_STORAGE_KEY) === "demo"
+    ? "demo"
+    : "extension";
+}
+
+export function isDemoWalletActive(): boolean {
+  return getWalletProvider() === "demo";
+}
+
+function setWalletProvider(provider: WalletProvider): void {
+  try {
+    walletStorage()?.setItem(WALLET_PROVIDER_STORAGE_KEY, provider);
+  } catch {
+    // Storage can be unavailable (private mode); the current page still works.
+  }
+}
+
+/** Removes the browser-only demo key. Never touches a real wallet. */
+function forgetDemoWallet(): void {
+  try {
+    const store = walletStorage();
+    store?.removeItem(DEMO_SECRET_STORAGE_KEY);
+    if (store?.getItem(WALLET_PROVIDER_STORAGE_KEY) === "demo") {
+      store.removeItem(WALLET_PROVIDER_STORAGE_KEY);
+    }
+  } catch {
+    // Nothing to clear.
+  }
+}
+
+async function loadStellarSdk(): Promise<StellarSdk> {
+  try {
+    return await import("@stellar/stellar-sdk");
+  } catch {
+    throw new WalletError(
+      "DEMO_WALLET_UNAVAILABLE",
+      "The demo wallet library could not be loaded. Reload the page and try again.",
+    );
+  }
+}
+
+async function loadOrCreateDemoSecret(): Promise<string> {
+  const store = walletStorage();
+  const existing = store?.getItem(DEMO_SECRET_STORAGE_KEY);
+  if (existing) return existing;
+
+  const sdk = await loadStellarSdk();
+  const secret = sdk.Keypair.random().secret();
+  try {
+    store?.setItem(DEMO_SECRET_STORAGE_KEY, secret);
+  } catch {
+    throw new WalletError(
+      "DEMO_WALLET_STORAGE",
+      "This browser could not store the demo wallet. Allow site storage and try again.",
+    );
+  }
+  if (store?.getItem(DEMO_SECRET_STORAGE_KEY) !== secret) {
+    throw new WalletError(
+      "DEMO_WALLET_STORAGE",
+      "This browser could not store the demo wallet. Allow site storage and try again.",
+    );
+  }
+  return secret;
+}
+
+/**
+ * Creates (or reuses) a testnet burner keypair in this browser, funds it from
+ * Friendbot through the server, and marks it as the active signer. The secret
+ * never leaves the browser and is only ever used for testnet transactions.
+ */
+export async function connectDemoWallet(options: {
+  network: string;
+  networkPassphrase: string;
+}): Promise<ConnectedWallet> {
+  if (options.networkPassphrase !== TESTNET_PASSPHRASE) {
+    throw new WalletError(
+      "DEMO_TESTNET_ONLY",
+      "The demo wallet is only available on Stellar testnet.",
+    );
+  }
+
+  const secret = await loadOrCreateDemoSecret();
+  const sdk = await loadStellarSdk();
+  let keypair: Keypair;
+  try {
+    keypair = sdk.Keypair.fromSecret(secret);
+  } catch {
+    forgetDemoWallet();
+    throw new WalletError(
+      "DEMO_WALLET_MISSING",
+      "The stored demo wallet is invalid. Try again to create a new one.",
+    );
+  }
+
+  const address = keypair.publicKey();
+  await apiFetch<{ address: string; funded: boolean }>("/api/demo/fund", {
+    method: "POST",
+    body: { address },
+  });
+
+  setWalletProvider("demo");
+  return {
+    address,
+    network: options.network,
+    networkPassphrase: options.networkPassphrase,
+  };
+}
+
+/**
+ * Signs a testnet transaction with a demo secret. Exported separately from the
+ * browser storage so the signing rules can be tested without a DOM.
+ */
+export async function signDemoXdr(
+  xdr: string,
+  secret: string,
+  options: { networkPassphrase: string; address: string },
+): Promise<string> {
+  if (options.networkPassphrase !== TESTNET_PASSPHRASE) {
+    throw new WalletError(
+      "DEMO_TESTNET_ONLY",
+      "The demo wallet only signs Stellar testnet transactions.",
+    );
+  }
+
+  const sdk = await loadStellarSdk();
+  let keypair: Keypair;
+  try {
+    keypair = sdk.Keypair.fromSecret(secret);
+  } catch {
+    throw new WalletError(
+      "DEMO_WALLET_MISSING",
+      "The stored demo wallet is invalid. Sign out and choose “Try demo wallet” again.",
+    );
+  }
+
+  if (keypair.publicKey() !== options.address) {
+    throw new WalletError(
+      "WALLET_ACCOUNT_MISMATCH",
+      `The demo wallet is ${shortenAddress(keypair.publicKey())}, but this action requires ${shortenAddress(options.address)}. Sign out and reconnect the demo wallet.`,
+    );
+  }
+
+  let transaction: Transaction;
+  try {
+    const parsed = sdk.TransactionBuilder.fromXDR(xdr, options.networkPassphrase);
+    if (!(parsed instanceof sdk.Transaction)) {
+      throw new Error("Unsupported transaction type.");
+    }
+    transaction = parsed;
+  } catch {
+    throw new WalletError(
+      "WALLET_SIGN_FAILED",
+      "The prepared transaction could not be read.",
+    );
+  }
+
+  transaction.sign(keypair);
+  return transaction.toXDR();
+}
+
+async function signWithDemoWallet(
+  xdr: string,
+  options: { networkPassphrase: string; address: string },
+): Promise<string> {
+  const secret = walletStorage()?.getItem(DEMO_SECRET_STORAGE_KEY);
+  if (!secret) {
+    throw new WalletError(
+      "DEMO_WALLET_MISSING",
+      "This browser no longer has the demo wallet. Sign out and choose “Try demo wallet” again.",
+    );
+  }
+  return signDemoXdr(xdr, secret, options);
 }
 
 /**
@@ -103,6 +301,7 @@ export async function connectWallet(): Promise<ConnectedWallet> {
     );
   }
 
+  setWalletProvider("extension");
   return {
     address: access.address,
     network: network.network,
@@ -147,6 +346,10 @@ export async function signWithWallet(
   xdr: string,
   options: { networkPassphrase: string; address: string },
 ): Promise<string> {
+  if (getWalletProvider() === "demo") {
+    return signWithDemoWallet(xdr, options);
+  }
+
   const sdk = await loadWalletSdk();
 
   let connection: Awaited<ReturnType<WalletSdk["isConnected"]>>;
