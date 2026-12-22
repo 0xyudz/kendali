@@ -45,7 +45,7 @@ Kendali is a working application, not a prototype:
 - **263 passing Vitest tests** across 20 test files, plus **29 passing Rust contract tests** (23 treasury, 6 factory).
 - **Real testnet transactions** for every flow — treasury creation, deposits, policy updates, agent registration and activation, owner payments, agent payments, AI-assisted payments, allocations, and TTL renewal. See [Verified testnet activity](#verified-testnet-activity).
 
-**Live demo receipt (no login required):** <https://kendali-production.up.railway.app/r/pQch6ICpzRMrrmpc563NCuMu9p6bm975> — a real 6.50 XLM testnet payment, verified on-chain at ledger 6382427.
+**Live public receipt (no login required):** <https://kendali-production.up.railway.app/r/pwltIktd3eentbVGfIhDM4humdDyfR42> — a real 6.50 XLM testnet payment from treasury `CA7UFRCI…USZXS`, verified on-chain at ledger 6388213.
 
 Kendali is **testnet-only today**. No mainnet deployment, no real funds, and no third-party audit. See [Compliance & Regulatory Considerations](#11-compliance--regulatory-considerations) and [Limitations & Known Issues](#18-limitations--known-issues).
 
@@ -821,7 +821,16 @@ Each hash is a successful testnet transaction (explorer links use `stellar.exper
 | Activate agent mandate | [`91042b0d…`](https://stellar.expert/explorer/testnet/tx/91042b0d9b0c5610426360a1f03053e1d86148fca5e1969ca337f634d6a475b2) | 6382138 | on-chain mandate limits |
 | Agent payment 3.5 XLM | [`ba6bdcfc…`](https://stellar.expert/explorer/testnet/tx/ba6bdcfcfbbe0b11919ab2a43dccc4654c9850a8080749cfea0feb3feded7754) | 6382155 | treasury → recipient, 3.5000000 XLM |
 | Update policy to v2 | [`39f3c955…`](https://stellar.expert/explorer/testnet/tx/39f3c955a083605a2ba42d2c50066254ec7745d9d5baad1fe5e5a0b665823983) | 6382198 | `configure_policy` |
-| AI-assisted payment 6.5 XLM | [`2b86a7f3…`](https://stellar.expert/explorer/testnet/tx/2b86a7f3c7c55ddb522fda100098caaf7efe910ae78224253f8696b7768a7b02) | 6382427 | treasury → recipient, 6.5000000 XLM; public receipt at [`/r/pQch6ICpzRMrrmpc563NCuMu9p6bm975`](https://kendali-production.up.railway.app/r/pQch6ICpzRMrrmpc563NCuMu9p6bm975) |
+| AI-assisted payment 6.5 XLM | [`2b86a7f3…`](https://stellar.expert/explorer/testnet/tx/2b86a7f3c7c55ddb522fda100098caaf7efe910ae78224253f8696b7768a7b02) | 6382427 | treasury → recipient, 6.5000000 XLM |
+
+**A full demo-wallet session on the live site** (owner `GDUEHWZP5H47CC2KGFNVGNIUYFM2GFTYXCSNV3CMSDJZDB6ITQ6364VV`, treasury `CA7UFRCINZBP6HBWQM54ZH5UEKJHR2Z3APEFJPSFWR7AFHTJAO2USZXS`, recipient `GAXAXIHE7HTW23WGQ4MIJ457ZBPDUCEJN6SPXVCJAXN2JGDWRJ4E4BFX`). Every step was performed through the deployed UI:
+
+| Step | Transaction | Ledger | Detail |
+| --- | --- | --- | --- |
+| Fund owner via Friendbot | [`90c8f7ef…`](https://stellar.expert/explorer/testnet/tx/90c8f7efe5c328ba17da1f9151f8be5990b9c4fe3f037949e3dd1a2713c9de0c) | 6388205 | `create_account`, 10,000 XLM |
+| Create treasury + policy | [`91c0f436…`](https://stellar.expert/explorer/testnet/tx/91c0f4364864c279fafa1780f1475ac131e07a60389944f5d550f55212831983) | 6388207 | factory `create_treasury` |
+| Deposit 100 XLM | [`c782d2a7…`](https://stellar.expert/explorer/testnet/tx/c782d2a74dfbc6f95358b421ca78dac2f85de2a92b7c5a4b18d1af06a15ac081) | 6388210 | owner → treasury, 100.0000000 XLM |
+| Pay 6.5 XLM | [`0aa3b776…`](https://stellar.expert/explorer/testnet/tx/0aa3b77671e2b9e165a64468d1b8e347c23de69a44e562e07b0e6a8f00c27f22) | 6388213 | treasury → recipient, 6.5000000 XLM; public receipt [`/r/pwltIktd3eentbVGfIhDM4humdDyfR42`](https://kendali-production.up.railway.app/r/pwltIktd3eentbVGfIhDM4humdDyfR42) |
 
 ---
 
@@ -960,7 +969,7 @@ Copyright (c) 2026 Kendali contributors.
 **Links**
 
 - Live app (Stellar testnet): <https://kendali-production.up.railway.app>
-- Example public receipt: <https://kendali-production.up.railway.app/r/pQch6ICpzRMrrmpc563NCuMu9p6bm975>
+- Live public receipt: <https://kendali-production.up.railway.app/r/pwltIktd3eentbVGfIhDM4humdDyfR42>
 - Repository: <https://github.com/0xyudz/kendali>
 - Stellar testnet explorer: <https://stellar.expert/explorer/testnet>
 - Testnet factory contract: [`CDFYUGXA5COZLPCNFVPEKVK7OZGHHSCZ7MPAZ7KXK4IUGB56H7LTTSCL`](https://stellar.expert/explorer/testnet/contract/CDFYUGXA5COZLPCNFVPEKVK7OZGHHSCZ7MPAZ7KXK4IUGB56H7LTTSCL)
