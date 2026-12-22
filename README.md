@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/brand/kendali-wordmark-512.png" alt="Kendali" width="200" />
+</p>
+
 # Kendali
 
 **Your Money. Your Rules. Your AI.** Policy-controlled treasury execution for AI agents on Stellar.
