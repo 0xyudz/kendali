@@ -90,13 +90,20 @@ export async function requireSession(): Promise<Session> {
   return session;
 }
 
-export const sessionCookieOptions = {
-  httpOnly: true,
-  sameSite: "lax" as const,
-  secure: getConfig().appUrl.startsWith("https://"),
-  path: "/",
-  maxAge: SESSION_TTL_SECONDS,
-};
+/**
+ * Built per request, not at module load: reading the config here would make
+ * every route that imports this module fail during `next build` whenever the
+ * deployment has no environment variables yet.
+ */
+export function sessionCookieOptions() {
+  return {
+    httpOnly: true,
+    sameSite: "lax" as const,
+    secure: getConfig().appUrl.startsWith("https://"),
+    path: "/",
+    maxAge: SESSION_TTL_SECONDS,
+  };
+}
 
 export interface AuthChallengeResult {
   challengeId: string;

@@ -26,7 +26,7 @@ Kendali lets a treasury owner define spending rules that are enforced on-chain b
 - **Rate limiting**: durable fixed-window counters in the `RateLimitBucket` SQLite table (AI extraction, agent API, auth challenges, public receipt links). Client address comes from `X-Forwarded-For`; only the hop nearest this server is trusted unless `TRUST_PROXY=true`.
 - **UI pages**: `/treasury`, `/policies`, `/assistant`, `/payments`, `/allocation`, `/receipts`, `/agents`, plus `/r/[token]` for public receipts.
 
-## Setup
+## How to run
 
 Prerequisites: Node.js ≥ 20.9, npm. Rust with the `wasm32v1-none` target is only needed to build or deploy contracts.
 
@@ -47,7 +47,7 @@ Prerequisites: Node.js ≥ 20.9, npm. Rust with the `wasm32v1-none` target is on
    You can reuse the factory already deployed on testnet for this project:
 
    ```env
-   KENDALI_FACTORY_CONTRACT_ID="CBFOZZIGPOCFOLZLRBSMCC4Q6AVEEIWJP6NPN7YIHVY66AXCOWYDYCVL"
+   KENDALI_FACTORY_CONTRACT_ID="CDFYUGXA5COZLPCNFVPEKVK7OZGHHSCZ7MPAZ7KXK4IUGB56H7LTTSCL"
    ```
 
    or deploy your own (step 4). The app validates configuration at startup and fails with an explicit list of missing/invalid variables.
@@ -70,15 +70,15 @@ Prerequisites: Node.js ≥ 20.9, npm. Rust with the `wasm32v1-none` target is on
 
 5. Optional — enable the AI assistant by creating an API key at https://openrouter.ai/settings/keys and setting `OPENROUTER_API_KEY` in `.env.local`. Without it the assistant returns `503 AI_NOT_CONFIGURED`; nothing is fabricated. `OPENAI_API_KEY` and `GEMINI_API_KEY` are not used.
 
-6. Run:
+6. Start the demo:
 
    ```bash
    npm run dev
-   # or
-   npm run build && npm run start
    ```
 
    Open `http://localhost:3000`, connect a Stellar wallet (browser extension via `@stellar/varial-sdk`), and sign in. On testnet, fund an owner account with XLM via Friendbot (`https://friendbot.stellar.org`) and get testnet USDC from `https://faucet.circle.com` (add the USDC trustline first).
+
+   For a production build, run `npm run build && npm start`; `start` applies pending Prisma migrations before serving.
 
 ## Environment variables
 
@@ -124,7 +124,26 @@ npm run contract:test    # cargo test
 npm run contract:build   # wasm32v1-none release build
 ```
 
-Deployed testnet factory: `CBFOZZIGPOCFOLZLRBSMCC4Q6AVEEIWJP6NPN7YIHVY66AXCOWYDYCVL`. This deployment predates the TTL keeper entrypoints and `get_treasury_for_owner`; run `npm run chain:setup` to deploy the current contracts, then create a treasury with the new factory.
+Current testnet factory: `CDFYUGXA5COZLPCNFVPEKVK7OZGHHSCZ7MPAZ7KXK4IUGB56H7LTTSCL` (admin `GAZKAS452N4PAGBCN75PAPWSGAPQAPBMZT5O2WQTZKR2UDAHNVHSHQJH`). It includes the TTL keeper entrypoints and `get_treasury_for_owner`.
+
+The earlier deployment `CBFOZZIGPOCFOLZLRBSMCC4Q6AVEEIWJP6NPN7YIHVY66AXCOWYDYCVL` is kept for treasuries created before the upgrade; it lacks those entrypoints, so the app falls back to a read-only TTL extension for it. Run `npm run chain:setup` to deploy your own factory.
+
+## Verified testnet activity
+
+Each hash is a successful testnet transaction (explorer links use `stellar.expert/explorer/testnet`).
+
+| Action | Transaction |
+| --- | --- |
+| Deploy factory | [`eae719c6…`](https://stellar.expert/explorer/testnet/tx/eae719c65661254c58531b0d4336da6df7a0fc2f286c4830b66333bf39af61cd) — ledger 6368427 |
+| Create USDC treasury | [`a33f7b66…`](https://stellar.expert/explorer/testnet/tx/a33f7b66edd45a719819bf818d0dd34101028b212ed4e4cc105f414ae512bbd8) — ledger 6368911 |
+| Create XLM treasury | [`ed6a2f9c…`](https://stellar.expert/explorer/testnet/tx/ed6a2f9c024f0903be23b3f74ae8353806f7e15b3900702a06fe99ac6b83c8d4) — ledger 6368824 |
+| Deposit | [`8983682e…`](https://stellar.expert/explorer/testnet/tx/8983682e8a1640302ece9bcb2e14f7e31465dcfd02d4c1a00779cd59187c4631) — ledger 6368912 |
+| Withdraw | [`13410718…`](https://stellar.expert/explorer/testnet/tx/134107182e40f627b19a3193423568aff31c906895c97a72efd679ec2117233b) — ledger 6368913 |
+| Update policy | [`5e97050a…`](https://stellar.expert/explorer/testnet/tx/5e97050ad163f6e71dd506a6f318c9e01c839d4dfa6ec4d136441797b5212f58) — ledger 6368918 |
+| Pay | [`7f334ad6…`](https://stellar.expert/explorer/testnet/tx/7f334ad61c40f4db7ed0eba13b10b0fea76b65a8b2ce7ad8d3b263b154cf5836) — ledger 6369262 |
+| Set agent | [`138e5dd5…`](https://stellar.expert/explorer/testnet/tx/138e5dd50dd125353f835c27f8154466f1da11e976879b9f2eb9045d4e31df2c) — ledger 6369264 |
+| Execute allocation | [`afbad15d…`](https://stellar.expert/explorer/testnet/tx/afbad15da141635466224b701ac39c621210f151ce539692b93ec386fe899c8d) — ledger 6368920 |
+| Renew TTL | [`d8749c7d…`](https://stellar.expert/explorer/testnet/tx/d8749c7d77e3b6afb4dd583499b6841a020b78cf1b009781df7db7748c0c7ab6) — ledger 6369742 |
 
 ## Agent API
 
@@ -174,6 +193,29 @@ npm run contract:test
 npm run build
 ```
 
+## Deploy
+
+Kendali keeps its state in SQLite, so it needs a persistent filesystem. Serverless platforms without a disk (Vercel, Netlify) are not supported: the database would reset on every cold start. Railway or Render with a persistent disk works.
+
+### Railway
+
+1. Create a project from this GitHub repository.
+2. Add a volume mounted at `/data`.
+3. Set the variables:
+   - `DATABASE_URL=file:/data/kendali.db`
+   - `APP_URL=https://<your-domain>` — must match the public origin exactly, or same-origin checks reject POSTs
+   - `SESSION_SECRET` — at least 32 random characters
+   - `KENDALI_FACTORY_CONTRACT_ID=CDFYUGXA5COZLPCNFVPEKVK7OZGHHSCZ7MPAZ7KXK4IUGB56H7LTTSCL`
+   - optional: `OPENROUTER_API_KEY` to enable the AI assistant
+4. Generate a public domain (Settings → Networking), then set `APP_URL` to it and redeploy.
+5. Set the health check path to `/api/health` and keep one replica: SQLite allows a single writer.
+
+`npm start` runs `prisma migrate deploy` before `next start`, so the schema is created on the volume at first boot. Leave `TRUST_PROXY` unset; the default trusts the address added by the platform's proxy.
+
+### Render
+
+Create a Web Service with build command `npm ci && npm run build`, start command `npm start`, a disk mounted at `/data` (paid instance), and the same variables. Leave `TRUST_PROXY` unset.
+
 ## Limitations
 
 - One asset per treasury (chosen at creation) and one treasury per owner.
@@ -183,4 +225,8 @@ npm run build
 - Rate limiting is durable across restarts through SQLite, and SQLite targets a single-instance deployment (WAL mode is enabled at startup).
 - Treasury contract state has a Soroban time-to-live. The Treasury page shows the remaining lifetime and renews it through the permissionless keeper entrypoints; a treasury that is never renewed can be archived by the network until restored.
 - `chain:setup` targets testnet (Friendbot funding); mainnet requires a pre-funded deployer, an explicit `STELLAR_RPC_URL`, and your own factory deployment.
-- USDC flows require a funded account with a USDC trustline; the testnet end-to-end run was performed with XLM.
+- USDC flows require a funded account with a USDC trustline; the verified testnet run covers both XLM and USDC treasuries (see [Verified testnet activity](#verified-testnet-activity)).
+
+## License
+
+MIT — see [LICENSE](LICENSE).

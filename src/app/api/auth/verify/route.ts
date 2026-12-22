@@ -18,7 +18,7 @@ export async function POST(request: NextRequest) {
     const body = await parseJson(request, authVerifySchema);
     const result = await verifyAuthChallenge(body.challengeId, body.signedXdr);
     const response = ok({ address: result.address });
-    response.cookies.set(SESSION_COOKIE, result.token, sessionCookieOptions);
+    response.cookies.set(SESSION_COOKIE, result.token, sessionCookieOptions());
     return response;
   });
 }

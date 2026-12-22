@@ -1,12 +1,12 @@
 {
   "name": "kendali",
   "version": "0.1.0",
-  "private": true,
+  "license": "MIT",
   "description": "Policy-controlled financial execution for AI agents on Stellar.",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
-    "start": "next start",
+    "start": "prisma migrate deploy && next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -29,6 +29,7 @@
     "jose": "6.3.1",
     "lucide-react": "0.468.0",
     "next": "15.5.31",
+    "prisma": "6.19.3",
     "react": "19.1.1",
     "react-dom": "19.1.1",
     "zod": "3.25.76"
@@ -42,7 +43,6 @@
     "eslint": "8.57.1",
     "eslint-config-next": "15.5.31",
     "postcss": "8.5.6",
-    "prisma": "6.19.3",
     "tailwindcss": "3.4.19",
     "typescript": "5.9.3",
     "vitest": "3.2.4"

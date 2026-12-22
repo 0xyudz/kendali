@@ -13,7 +13,7 @@ export async function POST(request: NextRequest) {
       await revokeSessions(session.address);
     }
     const response = ok({ signedOut: true });
-    response.cookies.set(SESSION_COOKIE, "", { ...sessionCookieOptions, maxAge: 0 });
+    response.cookies.set(SESSION_COOKIE, "", { ...sessionCookieOptions(), maxAge: 0 });
     return response;
   });
 }
