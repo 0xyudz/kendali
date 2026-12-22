@@ -45,7 +45,7 @@ Kendali is a working application, not a prototype:
 - **263 passing Vitest tests** across 20 test files, plus **29 passing Rust contract tests** (23 treasury, 6 factory).
 - **Real testnet transactions** for every flow — treasury creation, deposits, policy updates, agent registration and activation, owner payments, agent payments, AI-assisted payments, allocations, and TTL renewal. See [Verified testnet activity](#verified-testnet-activity).
 
-**Live public receipt (no login required):** <https://kendali-production.up.railway.app/r/pwltIktd3eentbVGfIhDM4humdDyfR42> — a real 6.50 XLM testnet payment from treasury `CA7UFRCI…USZXS`, verified on-chain at ledger 6388213.
+**Verifiable on-chain:** every flow described here has a real Stellar testnet transaction — see [Verified testnet activity](#verified-testnet-activity). A public receipt link (`/r/<token>`) is created from any receipt's detail page after signing in and can be revoked at any time.
 
 Kendali is **testnet-only today**. No mainnet deployment, no real funds, and no third-party audit. See [Compliance & Regulatory Considerations](#11-compliance--regulatory-considerations) and [Limitations & Known Issues](#18-limitations--known-issues).
 
@@ -830,7 +830,7 @@ Each hash is a successful testnet transaction (explorer links use `stellar.exper
 | Fund owner via Friendbot | [`90c8f7ef…`](https://stellar.expert/explorer/testnet/tx/90c8f7efe5c328ba17da1f9151f8be5990b9c4fe3f037949e3dd1a2713c9de0c) | 6388205 | `create_account`, 10,000 XLM |
 | Create treasury + policy | [`91c0f436…`](https://stellar.expert/explorer/testnet/tx/91c0f4364864c279fafa1780f1475ac131e07a60389944f5d550f55212831983) | 6388207 | factory `create_treasury` |
 | Deposit 100 XLM | [`c782d2a7…`](https://stellar.expert/explorer/testnet/tx/c782d2a74dfbc6f95358b421ca78dac2f85de2a92b7c5a4b18d1af06a15ac081) | 6388210 | owner → treasury, 100.0000000 XLM |
-| Pay 6.5 XLM | [`0aa3b776…`](https://stellar.expert/explorer/testnet/tx/0aa3b77671e2b9e165a64468d1b8e347c23de69a44e562e07b0e6a8f00c27f22) | 6388213 | treasury → recipient, 6.5000000 XLM; public receipt [`/r/pwltIktd3eentbVGfIhDM4humdDyfR42`](https://kendali-production.up.railway.app/r/pwltIktd3eentbVGfIhDM4humdDyfR42) |
+| Pay 6.5 XLM | [`0aa3b776…`](https://stellar.expert/explorer/testnet/tx/0aa3b77671e2b9e165a64468d1b8e347c23de69a44e562e07b0e6a8f00c27f22) | 6388213 | treasury → recipient, 6.5000000 XLM |
 
 ---
 
@@ -896,6 +896,8 @@ Both are roadmap items. Neither is integrated today; the current payment paths a
 - **SQLite targets a single-instance deployment.** WAL mode is enabled at startup and rate limits are durable across restarts, but two replicas would not share a writer.
 - Serverless platforms without a persistent disk (Vercel, Netlify) are not supported — the database would reset on every cold start.
 - `APP_URL` must match the public origin exactly, or same-origin POSTs are rejected.
+- **The hosted demo's database is not persisted across deploys.** The Railway service currently runs without an attached volume, so a redeploy starts from an empty SQLite file. On-chain state is unaffected — contracts, treasuries, and transactions live on Stellar testnet — but app-side rows (receipts, shared links, agent API keys, policy history) are lost. See [Deploy](#13-getting-started) for the volume setup that fixes this; every number and transaction in this README was verified against testnet and can be re-checked on Horizon.
+- A returning demo wallet whose treasury was created before a redeploy will see "A treasury already exists for this account" when it tries to deploy again, because the factory contract still maps that owner to its on-chain treasury. Use a fresh browser profile, or attach the volume.
 
 ### Soroban specifics
 
@@ -969,7 +971,6 @@ Copyright (c) 2026 Kendali contributors.
 **Links**
 
 - Live app (Stellar testnet): <https://kendali-production.up.railway.app>
-- Live public receipt: <https://kendali-production.up.railway.app/r/pwltIktd3eentbVGfIhDM4humdDyfR42>
 - Repository: <https://github.com/0xyudz/kendali>
 - Stellar testnet explorer: <https://stellar.expert/explorer/testnet>
 - Testnet factory contract: [`CDFYUGXA5COZLPCNFVPEKVK7OZGHHSCZ7MPAZ7KXK4IUGB56H7LTTSCL`](https://stellar.expert/explorer/testnet/contract/CDFYUGXA5COZLPCNFVPEKVK7OZGHHSCZ7MPAZ7KXK4IUGB56H7LTTSCL)
