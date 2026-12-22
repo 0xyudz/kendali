@@ -2,6 +2,8 @@
 
 **Your Money. Your Rules. Your AI.** Policy-controlled treasury execution for AI agents on Stellar.
 
+**Live demo (Stellar testnet):** <https://kendali-production.up.railway.app> — open the site and choose **Try demo wallet** to sign in with a browser-generated testnet wallet, no extension needed.
+
 Kendali lets a treasury owner define spending rules that are enforced on-chain by Soroban contracts, then let AI and autonomous agents propose or execute payments only inside those rules. Every executed payment produces a verifiable on-chain receipt.
 
 ## Features
@@ -146,6 +148,8 @@ Each hash is a successful testnet transaction (explorer links use `stellar.exper
 | Set agent | [`138e5dd5…`](https://stellar.expert/explorer/testnet/tx/138e5dd50dd125353f835c27f8154466f1da11e976879b9f2eb9045d4e31df2c) — ledger 6369264 |
 | Execute allocation | [`afbad15d…`](https://stellar.expert/explorer/testnet/tx/afbad15da141635466224b701ac39c621210f151ce539692b93ec386fe899c8d) — ledger 6368920 |
 | Renew TTL | [`d8749c7d…`](https://stellar.expert/explorer/testnet/tx/d8749c7d77e3b6afb4dd583499b6841a020b78cf1b009781df7db7748c0c7ab6) — ledger 6369742 |
+| Create XLM treasury (demo wallet, live site) | [`348ed0c3…`](https://stellar.expert/explorer/testnet/tx/348ed0c314d8c7bb6e5c6956aa7f245c5b22e6231a5579296116aeeaed9e74d8) — ledger 6381856 |
+| Deposit 100 XLM (demo wallet, live site) | [`b63eeaed…`](https://stellar.expert/explorer/testnet/tx/b63eeaedf12e01562d8f5c9fe49ea2e7e90004e56a05dd4288290679c2725eb0) — ledger 6381860 |
 
 ## Agent API
 
@@ -196,6 +200,8 @@ npm run build
 ```
 
 ## Deploy
+
+This repository's live testnet deployment runs on Railway at <https://kendali-production.up.railway.app>.
 
 Kendali keeps its state in SQLite, so it needs a persistent filesystem. Serverless platforms without a disk (Vercel, Netlify) are not supported: the database would reset on every cold start. Railway or Render with a persistent disk works.
 
